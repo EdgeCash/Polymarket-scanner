@@ -1441,6 +1441,13 @@ def render_matchups(
                     f"total {raw['total']:.1f}"
                 )
                 line += ("<br>" if line else "") + f"<span class='note'>{model}</span>"
+            final = (row.get("extra") or {}).get("final")
+            if final:
+                result = (
+                    f"<b>Final: {html.escape(away_abbr)} {final['away']}, "
+                    f"{html.escape(home_abbr)} {final['home']}</b>"
+                )
+                line = result + ("<br>" if line else "") + line
             joiner = "vs" if slate.get("neutral") else "at"
             away_name = _logo(slate["away"], "logo-sm") + html.escape(slate["away"]["abbreviation"])
             home_name = _logo(slate["home"], "logo-sm") + html.escape(slate["home"]["abbreviation"])
@@ -1466,7 +1473,8 @@ def render_matchups(
 <a href="/matchups">Matchups</a> · <a href="/card">Daily card</a> ·
 <a href="/props">Player lines</a></p>
 <h1>Matchups</h1>
-<p class="note">Upcoming games with a matchup sheet. Times are {zone_label}.
+<p class="note">Upcoming games with a matchup sheet; a finished one keeps its row, with the final,
+for eight hours after its start. Times are {zone_label}.
 Game log: {log_note}.</p>
 {"".join(blocks)}
 </body></html>"""
