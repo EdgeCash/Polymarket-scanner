@@ -730,6 +730,28 @@ def test_upcoming_games_get_their_extras_once_an_hour():
     assert diary.football_upcoming("nfl") == []
 
 
+def test_a_listed_game_gets_its_final_once_the_scoreboard_calls_it_finished():
+    log, diary, feed = build()
+    add_upcoming(feed, hours=1)
+    log.refresh("nfl", NOW, budget=0)
+    assert "final" not in diary.football_upcoming_game("nfl", "upcoming-1")["extra"]
+    event = feed.current["nfl"]["events"][-1]
+    event["status"]["type"] = {**event["status"]["type"], "state": "post", "completed": True}
+    for competitor in event["competitions"][0]["competitors"]:
+        competitor["score"] = "24" if competitor["homeAway"] == "home" else "17"
+    later = NOW + timedelta(hours=5)
+    log.refresh("nfl", later, budget=0)
+    assert diary.football_upcoming_game("nfl", "upcoming-1")["extra"]["final"] == {
+        "home": 24,
+        "away": 17,
+    }
+    # The next read of its summary keeps the final, and no finished game gains a row.
+    log.refresh("nfl", later + timedelta(minutes=61), budget=0)
+    rows = diary.football_upcoming("nfl")
+    assert [r["game_id"] for r in rows] == ["upcoming-1"]
+    assert rows[0]["extra"]["final"] == {"home": 24, "away": 17}
+
+
 def test_next_weeks_games_get_sheets_too():
     import copy
 

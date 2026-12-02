@@ -322,6 +322,13 @@ def test_matchup_pages_render_from_the_diary():
     assert f"<img class='logo-sm' src='{cle_logo}' alt='CLE'>" in listing
     assert "CLE -2.5, total 41.5" in listing and "implied 19.5 – 22.0" in listing
     assert f"model CLE {-projection['raw']['margin']:+.1f}, total" in listing
+    assert "Final:" not in listing
+    diary.set_football_upcoming_extra_key(
+        "nfl", upcoming.game_id, "final", {"home": 24, "away": 17}
+    )
+    finished = client.get("/matchups?token=phone-secret").text
+    assert "<b>Final: PIT 17, CLE 24</b><br>CLE -2.5, total 41.5" in finished
+    diary.set_football_upcoming_extra_key("nfl", upcoming.game_id, "final", None)
     page = client.get(f"/matchup/nfl/{upcoming.game_id}?token=phone-secret").text
     assert "<title>PIT at CLE</title>" in page
     assert "Pittsburgh Steelers" in page and "Cleveland Browns" in page

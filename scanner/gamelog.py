@@ -2086,7 +2086,16 @@ class GameLog:
 
     def _store_upcoming(self, sport, games, now, summary) -> None:
         horizon = now + timedelta(hours=GAMELOG_UPCOMING_HOURS)
+        listed = {row["game_id"]: row for row in self.diary.football_upcoming(sport)}
         for game in games:
+            if game.completed and game.game_id in listed:
+                # Its row stays on the matchups list until it ages out: the final goes on it.
+                if game.home_score is not None and game.away_score is not None:
+                    final = {"home": game.home_score, "away": game.away_score}
+                    if (listed[game.game_id].get("extra") or {}).get("final") != final:
+                        self.diary.set_football_upcoming_extra_key(
+                            sport, game.game_id, "final", final
+                        )
             if game.completed or game.date is None:
                 continue
             if game.date < now - timedelta(hours=8) or game.date > horizon:
@@ -2106,7 +2115,7 @@ class GameLog:
             except GameLogError as exc:
                 summary.errors.append(f"{sport} upcoming {row['game_id']}: {exc}")
                 continue
-            for key in ("scratches", "starters"):  # read apart from the summary: kept
+            for key in ("scratches", "starters", "final"):  # read apart from the summary: kept
                 kept = (row.get("extra") or {}).get(key)
                 if kept is not None:
                     extra[key] = kept
