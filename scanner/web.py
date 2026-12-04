@@ -130,6 +130,7 @@ class RuntimeStatus:
     unmatched_polymarket: int = 0
     pregame: dict = field(default_factory=dict)  # the pre-game thread's last scan
     gamelog: dict = field(default_factory=dict)  # the football game log's last refresh
+    account: dict = field(default_factory=dict)  # the API key's last read (account.py)
 
     def as_dict(self) -> dict:
         return {
@@ -151,6 +152,7 @@ class RuntimeStatus:
             "unmatched_polymarket": self.unmatched_polymarket,
             "pregame": self.pregame,
             "gamelog": self.gamelog,
+            "account": self.account,
             "source_blocked": ESPN.snapshot(),  # None while ESPN is answering
         }
 
@@ -1504,6 +1506,23 @@ Game log: {log_note}.</p>
 </body></html>"""
 
 
+def _account_health(status: RuntimeStatus, settings: Settings) -> str:
+    if not (settings.POLYMARKET_KEY_ID and settings.POLYMARKET_SECRET_KEY):
+        return "off (no API key set)"
+    last = status.account or {}
+    if not last.get("last_sync"):
+        return "not run yet"
+    held = last.get("held") or {}
+    text = (
+        f"last {_local(last['last_sync'], settings.TZ)}: {held.get('activities', 0)} "
+        f"activities, {held.get('combo_prints', 0)} combo prints, {held.get('combos', 0)} "
+        "combos; read-only"
+    )
+    if last.get("error"):
+        text += f"; error: {last['error']}"
+    return text
+
+
 def render_health(status: RuntimeStatus, settings: Settings) -> str:
     d = status.as_dict()
     blocked = _blocked_since(settings.TZ)
@@ -1548,6 +1567,7 @@ def render_health(status: RuntimeStatus, settings: Settings) -> str:
         ("Pre-game scan", _pregame_health(status, settings)),
         ("Game log", _gamelog_health(status, settings)),
         ("Daily card", _card_health(status, settings)),
+        ("Account read", _account_health(status, settings)),
         (
             "Feeds",
             "ok"
@@ -2356,6 +2376,37 @@ def create_app(settings: Settings, diary: Diary, status: RuntimeStatus) -> FastA
         else:
             page = HTMLResponse(render_health(status, settings))
         return remember(page, request, token)
+
+    @app.get("/export/{name}.json")
+    def export(
+        name: str,
+        limit: int = Query(default=5000, ge=1, le=20000),
+        offset: int = Query(default=0, ge=0),
+        token: str | None = Query(default=None),
+        x_status_token: str | None = Header(default=None),
+        scanner_token: str | None = Cookie(default=None),
+    ):
+        """What the API key has read, as JSON, for analysis off the box: the owner's
+        ``activities``, the exchange's ``combo-prints`` and the ``combos`` (their legs)."""
+        if not authorised(token, x_status_token, scanner_token):
+            return denied()
+        readers = {
+            "activities": diary.account_activities,
+            "combo-prints": diary.rfq_trades,
+            "combos": diary.combos,
+        }
+        if name not in readers:
+            return JSONResponse({"error": "unknown export"}, status_code=404)
+        rows = readers[name](limit=limit, offset=offset)
+        return JSONResponse(
+            {
+                "name": name,
+                "offset": offset,
+                "count": len(rows),
+                "held": diary.account_counts(),
+                "rows": rows,
+            }
+        )
 
     @app.post("/monthly-check")
     def monthly_check(

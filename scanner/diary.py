@@ -87,6 +87,34 @@ CREATE TABLE IF NOT EXISTS near_misses (
     buy_price REAL,
     edge REAL
 );
+-- What the owner's API key reads (scanner/account.py): the owner's own activity, the
+-- exchange's anonymous combo prints, each combo's legs, and where each read stopped.
+CREATE TABLE IF NOT EXISTS account_activities (
+    key TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    at TEXT,
+    raw TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rfq_trades (
+    trade_id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    price REAL,
+    qty REAL,
+    side TEXT,
+    executed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS rfq_trades_time ON rfq_trades (executed_at);
+CREATE INDEX IF NOT EXISTS rfq_trades_symbol ON rfq_trades (symbol);
+CREATE TABLE IF NOT EXISTS combos (
+    symbol TEXT PRIMARY KEY,
+    legs TEXT,
+    raw TEXT,
+    fetched_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
@@ -2016,6 +2044,128 @@ class Diary:
             self._conn.execute(
                 "INSERT INTO events (created_at, kind, detail) VALUES (?,?,?)",
                 (_iso(at), kind, detail),
+            )
+
+    # -- the owner's key: activity, combo prints, combos ----------------------
+
+    def store_account_activity(self, key: str, kind: str, at: str | None, raw: dict) -> int:
+        """Keep one activity; 1 if it is new, 0 if the diary already held it."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO account_activities (key, type, at, raw) VALUES (?,?,?,?)",
+                (key, kind, at, json.dumps(raw)),
+            )
+            return cur.rowcount
+
+    def account_activities(self, limit: int = 5000, offset: int = 0) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT raw FROM account_activities ORDER BY at DESC, key LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [json.loads(r["raw"]) for r in rows]
+
+    def store_rfq_trade(self, trade: dict) -> int:
+        """Keep one anonymous RFQ print; 1 if it is new, 0 if already held or unusable."""
+        trade_id, symbol = trade.get("tradeId"), trade.get("symbol")
+        if not trade_id or not symbol:
+            return 0
+
+        def number(value):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO rfq_trades (trade_id, symbol, price, qty, side, "
+                "executed_at) VALUES (?,?,?,?,?,?)",
+                (
+                    str(trade_id),
+                    str(symbol),
+                    number(trade.get("price")),
+                    number(trade.get("qtyDecimal")),
+                    trade.get("aggressorSide"),
+                    trade.get("executedTime"),
+                ),
+            )
+            return cur.rowcount
+
+    def newest_rfq_trade_time(self) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT MAX(executed_at) AS t FROM rfq_trades").fetchone()
+        return row["t"] if row else None
+
+    def rfq_trades(self, limit: int = 5000, offset: int = 0) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM rfq_trades ORDER BY executed_at DESC, trade_id LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rfq_symbols_without_combo(self, limit: int) -> list[str]:
+        """Traded symbols whose combo has not been asked for yet, most traded first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT t.symbol, COUNT(*) AS n FROM rfq_trades t LEFT JOIN combos c "
+                "ON c.symbol = t.symbol WHERE c.symbol IS NULL GROUP BY t.symbol "
+                "ORDER BY n DESC, t.symbol LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [r["symbol"] for r in rows]
+
+    def store_combo(self, symbol: str, combo: dict | None, at: datetime) -> None:
+        """Keep a combo's legs; a symbol that is not a combo is kept with none, so it is
+        not asked for again."""
+        legs = combo.get("legs") if combo else None
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO combos (symbol, legs, raw, fetched_at) VALUES (?,?,?,?)",
+                (
+                    symbol,
+                    json.dumps(legs) if legs is not None else None,
+                    json.dumps(combo) if combo else None,
+                    _iso(at),
+                ),
+            )
+
+    def combos(self, limit: int = 5000, offset: int = 0) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT symbol, legs FROM combos WHERE legs IS NOT NULL ORDER BY symbol "
+                "LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [{"symbol": r["symbol"], "legs": json.loads(r["legs"])} for r in rows]
+
+    def account_counts(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "activities": self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM account_activities"
+                ).fetchone()["n"],
+                "combo_prints": self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM rfq_trades"
+                ).fetchone()["n"],
+                "combos": self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM combos WHERE legs IS NOT NULL"
+                ).fetchone()["n"],
+            }
+
+    def sync_state(self, key: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM sync_state WHERE key = ?", (key,)
+            ).fetchone()
+        return json.loads(row["value"]) if row else None
+
+    def set_sync_state(self, key: str, value: dict) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO sync_state (key, value) VALUES (?,?)",
+                (key, json.dumps(value)),
             )
 
     def events(self, limit: int = 50) -> list[dict]:

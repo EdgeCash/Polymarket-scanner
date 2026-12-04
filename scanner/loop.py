@@ -794,6 +794,12 @@ def run(settings: Settings, once: bool = False) -> int:
             from scanner.pregame import PregameScanner
 
             PregameScanner(settings, diary, status, gamelog=gamelog).start_thread()
+        from scanner.account import build_sync
+
+        account = build_sync(settings, diary)
+        if account is not None:
+            log.info("Polymarket API key set: reading the activity and combo prints (read-only)")
+            account.start_thread(status)
     scanner = Scanner(settings, diary=diary, status=status)
     try:
         return scanner.run_forever(once=once)
