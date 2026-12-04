@@ -14,6 +14,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -43,7 +44,13 @@ class FeedGate:
         self._first_hold = first_hold
         self._max_hold = max_hold
         self._lock = threading.Lock()
+        self._relay: tuple[str, str] | None = None
         self.reset()
+
+    def use_relay(self, url: str | None, key: str | None) -> None:
+        """Send this source's requests through a relay (``relay/main.py``) on another
+        host, for when the source refuses this one. None switches it off."""
+        self._relay = (url.rstrip("/"), key or "") if url else None
 
     def reset(self) -> None:
         with self._lock:
@@ -87,6 +94,10 @@ class FeedGate:
     def get(self, client: httpx.Client, url: str, **kwargs) -> httpx.Response:
         """``client.get`` behind the gate. Raises ``httpx.HTTPError`` like the client."""
         self.before()
+        if self._relay is not None:
+            parts = urlsplit(url)
+            url = self._relay[0] + parts.path + (f"?{parts.query}" if parts.query else "")
+            kwargs["headers"] = {**(kwargs.get("headers") or {}), "X-Relay-Key": self._relay[1]}
         response = client.get(url, **kwargs)
         self.record(response.status_code)
         return response
