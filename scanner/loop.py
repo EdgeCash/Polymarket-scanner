@@ -800,6 +800,10 @@ def run(settings: Settings, once: bool = False) -> int:
         if account is not None:
             log.info("Polymarket API key set: reading the activity and combo prints (read-only)")
             account.start_thread(status)
+        if settings.PAPER_ENABLED:
+            from scanner.paper import PaperTrader
+
+            PaperTrader(settings, diary).start_thread(status)
     scanner = Scanner(settings, diary=diary, status=status)
     try:
         return scanner.run_forever(once=once)

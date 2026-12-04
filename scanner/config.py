@@ -212,6 +212,8 @@ class Settings(BaseSettings):
     POLYMARKET_KEY_ID: SecretStr | None = None
     POLYMARKET_SECRET_KEY: SecretStr | None = None
     ACCOUNT_SYNC_MINUTES: float = Field(15, gt=0)
+    # Paper trading (scanner/paper.py): follow the written rule with no money behind it.
+    PAPER_ENABLED: bool = True
 
     @field_validator("LEAGUES")
     @classmethod

@@ -26,6 +26,9 @@ scanner/
   models.py        GameState, Quote, FairPrice, Alert
   polymarket.py    read-only Polymarket US client          (milestone 2)
   scores.py        ESPN score feed client                   (milestone 3)
+  account.py       read-only use of the owner's API key: activity, combo prints, leg prices
+  ledger.py        the owner's real results from that activity; the /ledger page
+  paper.py         paper trading: one written rule followed with no money; the /paper page
   feedgate.py      the hold-off the ESPN readers share: after a refusal (403/429) nothing asks
                    again for 5 minutes, doubling to an hour; the pages and /health say so
   matching.py      pairs each Polymarket game with ESPN     (milestone 3)
@@ -137,6 +140,7 @@ All settings are environment variables. Defaults are from the build brief.
 | `STATUS_TOKEN` | none | Secret that unlocks the status and scorecard pages |
 | `POLYMARKET_KEY_ID`, `POLYMARKET_SECRET_KEY` | none | Your Polymarket US API key (polymarket.us/developer). With both set the scanner copies your activity and the exchange's anonymous combo prints into the diary, read-only; see `/export/activities.json`, `/export/combo-prints.json`, `/export/combos.json` |
 | `ACCOUNT_SYNC_MINUTES` | 15 | Minutes between those reads |
+| `PAPER_ENABLED` | true | Follow the written paper-trading rule (`scanner/paper.py`) with no money behind it; the score is on `/paper` |
 
 Secrets live only in the host's secrets store. `.env` is git-ignored.
 

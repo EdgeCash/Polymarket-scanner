@@ -131,6 +131,7 @@ class RuntimeStatus:
     pregame: dict = field(default_factory=dict)  # the pre-game thread's last scan
     gamelog: dict = field(default_factory=dict)  # the football game log's last refresh
     account: dict = field(default_factory=dict)  # the API key's last read (account.py)
+    paper: dict = field(default_factory=dict)  # the paper trader's last pass (paper.py)
 
     def as_dict(self) -> dict:
         return {
@@ -153,6 +154,7 @@ class RuntimeStatus:
             "pregame": self.pregame,
             "gamelog": self.gamelog,
             "account": self.account,
+            "paper": self.paper,
             "source_blocked": ESPN.snapshot(),  # None while ESPN is answering
         }
 
@@ -2297,7 +2299,7 @@ def render_home(
     )
     owner = (
         "Owner's pages: <a href='/health'>status</a>, <a href='/scorecard'>scorecard</a>, "
-        "<a href='/ledger'>ledger</a>, "
+        "<a href='/ledger'>ledger</a>, <a href='/paper'>paper trades</a>, "
         f"<a href='/matchups'>matchup sheets</a> (token). Build {settings.short_commit}."
     )
     return f"""<!doctype html>
@@ -2412,6 +2414,22 @@ def create_app(settings: Settings, diary: Diary, status: RuntimeStatus) -> FastA
             return denied()
         diary.set_ticket_tag(slug, tag if tag in ("system", "gut") else "", datetime.now(UTC))
         return Response(status_code=303, headers={"Location": "/ledger"})
+
+    @app.get("/paper", response_class=HTMLResponse)
+    def paper_page(
+        request: Request,
+        token: str | None = Query(default=None),
+        x_status_token: str | None = Header(default=None),
+        scanner_token: str | None = Cookie(default=None),
+    ):
+        if not authorised(token, x_status_token, scanner_token):
+            return denied()
+        from scanner.paper_page import render_paper
+
+        page = render_paper(
+            diary.paper_legs(), diary.paper_tickets(), status.paper, settings.TZ, STYLE
+        )
+        return remember(HTMLResponse(page), request, token)
 
     @app.get("/export/{name}.json")
     def export(
