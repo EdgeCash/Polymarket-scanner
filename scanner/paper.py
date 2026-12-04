@@ -155,10 +155,11 @@ def qualifying(
             )
             over = side_chance(sport, blend, sigma, sigma_total, "total", "over", line)
             long_side = next((s for s in market.get("marketSides") or [] if s.get("long")), {})
-            if str(long_side.get("description") or "Over").lower() != "over":
-                over = 1 - over  # the long side is the under on this market
             subject = "game total"
-            sides = _sides(market, over, f"Over {line:g}", f"Under {line:g}")
+            if str(long_side.get("description") or "Over").lower() == "over":
+                sides = _sides(market, over, f"Over {line:g}", f"Under {line:g}")
+            else:  # the long side is the under on this market
+                sides = _sides(market, 1 - over, f"Under {line:g}", f"Over {line:g}")
         else:
             continue
         for side in sides:
