@@ -27,6 +27,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
+
+from scanner import ledger
 from scanner.config import Settings
 from scanner.diary import Diary
 from scanner.polymarket import short_error
@@ -38,6 +41,9 @@ REQUEST_GAP_SECONDS = 1.0  # 0.3 drew a Cloudflare rate-limit ban after ten page
 ACTIVITY_PAGES_PER_PASS = 20
 TRADE_PAGES_PER_PASS = 5
 COMBOS_PER_PASS = 60
+LEG_PRICES_PER_PASS = 400
+PRICE_HISTORY_URL = "https://gateway.polymarket.us/v1/price-history"
+PRICE_LOOKBACK_SECONDS = 3600  # how far before the purchase a shown price still counts
 
 
 class AccountError(Exception):
@@ -112,6 +118,46 @@ class AccountReader:
         return combos[0] if combos and isinstance(combos[0], dict) else None
 
 
+class LegPriceReader:
+    """What a market showed at a past moment, from the public (keyless) price history."""
+
+    def __init__(self, client: httpx.Client | None = None, gap_seconds: float = 0.25) -> None:
+        self._client = client or httpx.Client(timeout=20.0)
+        self._gap = gap_seconds
+
+    def price_at(self, slug: str, at: int) -> tuple[float, float] | None:
+        """(yes, no) display prices last shown at or before ``at`` (Unix seconds).
+
+        None when the market showed nothing in the hour before. Raises ``AccountError``
+        when the history could not be read, so the leg is asked for again later.
+        """
+        if self._gap > 0:
+            time.sleep(self._gap)
+        try:
+            response = self._client.get(
+                PRICE_HISTORY_URL,
+                params={
+                    "symbol": slug,
+                    "timestamp.startTimestamp": at - PRICE_LOOKBACK_SECONDS,
+                    "timestamp.endTimestamp": at + 300,
+                    "fidelity": 1,
+                },
+            )
+            response.raise_for_status()
+            history = response.json().get("history") or []
+        except (httpx.HTTPError, ValueError) as exc:
+            kind = AccountRateLimited if "429" in str(exc) else AccountError
+            raise kind(f"price history: {type(exc).__name__}: {short_error(str(exc))}") from exc
+        shown = [p for p in history if isinstance(p, dict) and p.get("timestamp", 0) <= at + 60]
+        if not shown:
+            return None
+        last = max(shown, key=lambda p: p["timestamp"])
+        try:
+            return float(last["longPrice"]), float(last["shortPrice"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
 def activity_key(activity: dict) -> str:
     """A stable id for an activity: its own where it has one, else a hash of the row."""
     for part in ("trade", "positionResolution", "accountBalanceChange"):
@@ -141,7 +187,9 @@ class AccountSync:
         diary: Diary,
         reader: AccountReader,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        prices: LegPriceReader | None = None,
     ) -> None:
+        self.prices = prices
         self.settings = settings
         self.diary = diary
         self.reader = reader
@@ -201,6 +249,18 @@ class AccountSync:
             self.diary.store_combo(symbol, combo, now)
             summary["combos_new"] += 1 if combo else 0
 
+    def _sync_leg_prices(self, summary: dict) -> None:
+        """Look up what each leg of the owner's combos showed when the combo was bought."""
+        if self.prices is None:
+            return
+        held = self.diary.leg_prices()
+        rows = ledger.positions(self.diary.all_account_activities())
+        wanted = [key for key in dict.fromkeys(ledger.legs_wanted(rows)) if key not in held]
+        for slug, at in wanted[:LEG_PRICES_PER_PASS]:
+            shown = self.prices.price_at(slug, at)
+            self.diary.store_leg_price(slug, at, *(shown or (None, None)))
+            summary["leg_prices_new"] += 1
+
     # -- the pass and the thread ----------------------------------------------------
 
     def sync_once(self) -> dict:
@@ -210,6 +270,7 @@ class AccountSync:
             "activities_new": 0,
             "trades_new": 0,
             "combos_new": 0,
+            "leg_prices_new": 0,
             "error": None,
         }
         errors = []
@@ -217,6 +278,7 @@ class AccountSync:
             lambda: self._sync_activities(summary),
             lambda: self._sync_trades(now, summary),
             lambda: self._sync_combos(now, summary),
+            lambda: self._sync_leg_prices(summary),
         ):
             try:
                 step()
@@ -230,10 +292,12 @@ class AccountSync:
         self.last = summary
         log.log(
             logging.WARNING if errors else logging.INFO,
-            "account sync: %d activities, %d combo prints, %d combos new; holding %s%s",
+            "account sync: %d activities, %d combo prints, %d combos, %d leg prices new; "
+            "holding %s%s",
             summary["activities_new"],
             summary["trades_new"],
             summary["combos_new"],
+            summary["leg_prices_new"],
             summary["held"],
             f"; error: {summary['error']}" if errors else "",
         )
@@ -268,4 +332,6 @@ def build_sync(settings: Settings, diary: Diary) -> AccountSync | None:
     )
     if not key_id or not secret:
         return None
-    return AccountSync(settings, diary, AccountReader(key_id.strip(), secret.strip()))
+    return AccountSync(
+        settings, diary, AccountReader(key_id.strip(), secret.strip()), prices=LegPriceReader()
+    )

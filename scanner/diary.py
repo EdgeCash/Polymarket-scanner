@@ -111,6 +111,50 @@ CREATE TABLE IF NOT EXISTS combos (
     raw TEXT,
     fetched_at TEXT NOT NULL
 );
+-- What a combo leg's market showed when the owner bought the combo (yes and no display
+-- prices from the public price history; both NULL when there was none), and the owner's
+-- own label for a ticket: "system" or "gut".
+CREATE TABLE IF NOT EXISTS leg_prices (
+    slug TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    yes REAL,
+    no REAL,
+    PRIMARY KEY (slug, at)
+);
+CREATE TABLE IF NOT EXISTS ticket_tags (
+    slug TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+-- Paper trading (scanner/paper.py): each leg the rule noted, at the price and the model's
+-- chance when it first qualified, and the tickets the rule made of them.
+CREATE TABLE IF NOT EXISTS paper_legs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    sport TEXT NOT NULL,
+    game_id TEXT NOT NULL,
+    event_slug TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    market_slug TEXT NOT NULL,
+    side TEXT NOT NULL,
+    label TEXT NOT NULL,
+    ask REAL NOT NULL,
+    model REAL NOT NULL,
+    gap REAL NOT NULL,
+    start TEXT NOT NULL,
+    ticket_id INTEGER,
+    state TEXT NOT NULL DEFAULT 'open',
+    settled_at TEXT,
+    UNIQUE (event_slug, subject)
+);
+CREATE TABLE IF NOT EXISTS paper_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    legs TEXT NOT NULL,
+    price REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    settled_at TEXT
+);
 CREATE TABLE IF NOT EXISTS sync_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -2153,6 +2197,117 @@ class Diary:
                     "SELECT COUNT(*) AS n FROM combos WHERE legs IS NOT NULL"
                 ).fetchone()["n"],
             }
+
+    def all_account_activities(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT raw FROM account_activities").fetchall()
+        return [json.loads(r["raw"]) for r in rows]
+
+    def store_leg_price(self, slug: str, at: int, yes: float | None, no: float | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO leg_prices (slug, at, yes, no) VALUES (?,?,?,?)",
+                (slug, at, yes, no),
+            )
+
+    def leg_prices(self) -> dict[tuple[str, int], tuple[float, float] | None]:
+        """Every looked-up leg price: (slug, at) -> (yes, no), None where none was shown."""
+        with self._lock:
+            rows = self._conn.execute("SELECT slug, at, yes, no FROM leg_prices").fetchall()
+        return {
+            (r["slug"], r["at"]): (r["yes"], r["no"])
+            if r["yes"] is not None and r["no"] is not None
+            else None
+            for r in rows
+        }
+
+    def set_ticket_tag(self, slug: str, tag: str, at: datetime) -> None:
+        """Label a ticket "system" or "gut"; an empty tag takes the label off."""
+        with self._lock:
+            if tag:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO ticket_tags (slug, tag, at) VALUES (?,?,?)",
+                    (slug, tag, _iso(at)),
+                )
+            else:
+                self._conn.execute("DELETE FROM ticket_tags WHERE slug = ?", (slug,))
+
+    def ticket_tags(self) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT slug, tag FROM ticket_tags").fetchall()
+        return {r["slug"]: r["tag"] for r in rows}
+
+    # -- paper trading ----------------------------------------------------------
+
+    def record_paper_leg(
+        self, sport: str, game_id: str, event_slug: str, start: datetime, leg: dict, at: datetime
+    ) -> int:
+        """Note a qualifying leg; 1 if its subject is new for the game, else 0 (the first
+        reading stands)."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO paper_legs (created_at, sport, game_id, event_slug, "
+                "subject, market_slug, side, label, ask, model, gap, start) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    _iso(at),
+                    sport,
+                    game_id,
+                    event_slug,
+                    leg["subject"],
+                    leg["slug"],
+                    leg["side"],
+                    leg["label"],
+                    leg["ask"],
+                    leg["model"],
+                    leg["gap"],
+                    _iso(start),
+                ),
+            )
+            return cur.rowcount
+
+    def paper_legs(self, state: str | None = None) -> list[dict]:
+        query = "SELECT * FROM paper_legs"
+        with self._lock:
+            if state is None:
+                rows = self._conn.execute(query + " ORDER BY id DESC").fetchall()
+            else:
+                rows = self._conn.execute(
+                    query + " WHERE state = ? ORDER BY id DESC", (state,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def settle_paper_leg(self, leg_id: int, state: str, at: datetime) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE paper_legs SET state = ?, settled_at = ? WHERE id = ?",
+                (state, _iso(at), leg_id),
+            )
+
+    def record_paper_ticket(self, leg_ids: list[int], price: float, at: datetime) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO paper_tickets (created_at, legs, price) VALUES (?,?,?)",
+                (_iso(at), json.dumps(leg_ids), price),
+            )
+            marks = ",".join("?" * len(leg_ids))
+            self._conn.execute(
+                f"UPDATE paper_legs SET ticket_id = ? WHERE id IN ({marks})",
+                (cur.lastrowid, *leg_ids),
+            )
+            return cur.lastrowid
+
+    def paper_tickets(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM paper_tickets ORDER BY id DESC").fetchall()
+        return [{**dict(r), "legs": json.loads(r["legs"])} for r in rows]
+
+    def settle_paper_ticket(self, ticket_id: int, state: str, at: datetime) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE paper_tickets SET state = ?, settled_at = ? WHERE id = ?",
+                (state, _iso(at), ticket_id),
+            )
 
     def sync_state(self, key: str) -> dict | None:
         with self._lock:

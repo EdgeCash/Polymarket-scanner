@@ -13,6 +13,9 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "fastapi>=0.111",
+    # fastapi 0.165 calls opentelemetry's get_logger in a way 1.46 (4 Dec 2026) rejects, which
+    # fails every request. Hold it back until fastapi catches up.
+    "opentelemetry-api<1.46",
     "uvicorn>=0.30",
     "cairosvg>=2.7",
 ]
