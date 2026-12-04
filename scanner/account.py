@@ -34,15 +34,19 @@ from scanner.polymarket import short_error
 log = logging.getLogger(__name__)
 
 READ_PATHS = ("/v1/portfolio/activities", "/v1/rfqs/trades", "/v1/combos")
-REQUEST_GAP_SECONDS = 0.3
+REQUEST_GAP_SECONDS = 1.0  # 0.3 drew a Cloudflare rate-limit ban after ten pages
 ACTIVITY_PAGES_PER_PASS = 20
-TRADE_PAGES_PER_PASS = 40
-COMBOS_PER_PASS = 80
+TRADE_PAGES_PER_PASS = 30
+COMBOS_PER_PASS = 60
 TRADE_BACKFILL_DAYS = 14
 
 
 class AccountError(Exception):
     """A read from the authenticated API failed."""
+
+
+class AccountRateLimited(AccountError):
+    """The exchange said to slow down: the rest of this pass is left for the next."""
 
 
 class AccountReader:
@@ -74,7 +78,9 @@ class AccountReader:
         try:
             answer = self._client.get(path, query=query or None, authenticated=True)
         except Exception as exc:  # the SDK's errors, httpx's, a bad key: all one failed read
-            raise AccountError(f"{path}: {type(exc).__name__}: {short_error(str(exc))}") from exc
+            limited = "RateLimit" in type(exc).__name__ or "rate-limit" in str(exc).lower()
+            kind = AccountRateLimited if limited else AccountError
+            raise kind(f"{path}: {type(exc).__name__}: {short_error(str(exc))}") from exc
         return answer if isinstance(answer, dict) else {}
 
     def activities(self, cursor: str | None = None) -> tuple[list[dict], str | None]:
@@ -193,21 +199,22 @@ class AccountSync:
         start = state.get("start") or (now - timedelta(days=TRADE_BACKFILL_DAYS)).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
-        cursor = self._read_trades(start, state.get("cursor"), summary)
-        if cursor is None:
-            self.diary.set_sync_state("rfq_backfill", {"done": True, "start": start})
-        else:
-            self.diary.set_sync_state("rfq_backfill", {"start": start, "cursor": cursor})
+        self._read_trades(start, state.get("cursor"), summary, backfill=True)
 
-    def _read_trades(self, start: str, cursor: str | None, summary: dict) -> str | None:
-        """Pages from ``cursor`` (or the newest) back to ``start``; the cursor left over."""
+    def _read_trades(
+        self, start: str, cursor: str | None, summary: dict, backfill: bool = False
+    ) -> None:
+        """Pages from ``cursor`` (or the newest) back to ``start``. The backfill notes
+        where it is after every page, so a pass cut short is taken up from there."""
         for _ in range(TRADE_PAGES_PER_PASS):
             rows, cursor = self.reader.rfq_trades(cursor, start)
             for row in rows:
                 summary["trades_new"] += self.diary.store_rfq_trade(row)
+            if backfill:
+                state = {"start": start, "cursor": cursor} if cursor else {"done": True}
+                self.diary.set_sync_state("rfq_backfill", {"start": start, **state})
             if cursor is None:
-                return None
-        return cursor
+                return
 
     def _sync_combos(self, now: datetime, summary: dict) -> None:
         for symbol in self.diary.rfq_symbols_without_combo(COMBOS_PER_PASS):
@@ -234,6 +241,9 @@ class AccountSync:
         ):
             try:
                 step()
+            except AccountRateLimited as exc:
+                errors.append(str(exc))
+                break
             except AccountError as exc:
                 errors.append(str(exc))
         summary["error"] = "; ".join(short_error(e) for e in errors) or None
