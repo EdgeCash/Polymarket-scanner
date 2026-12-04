@@ -61,5 +61,7 @@ def _clean_env(monkeypatch):
     config.Settings.model_config["env_file"] = None
     # The ESPN hold-off is process-wide: one test's refusal must not close it for the next.
     feedgate.ESPN.reset()
+    feedgate.ESPN.use_relay(None, None)
     yield
     feedgate.ESPN.reset()
+    feedgate.ESPN.use_relay(None, None)

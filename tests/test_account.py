@@ -89,6 +89,11 @@ def test_activity_without_an_id_is_keyed_by_its_content():
     assert activity_key(row) == activity_key(dict(row))
     assert activity_key(row) != activity_key({**row, "amount": "0.13"})
     assert activity_key(trade(7)) == "trade:t7"
+    settled = {"positionResolution": {"marketSlug": "aec-a-b", "updateTime": "t1", "market": {}}}
+    resent = {
+        "positionResolution": {"marketSlug": "aec-a-b", "updateTime": "t1", "market": {"x": 1}}
+    }
+    assert activity_key(settled) == activity_key(resent) == "resolution:aec-a-b:t1"
 
 
 def test_sync_stores_combo_prints_and_their_legs():

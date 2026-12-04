@@ -86,6 +86,7 @@ SECRET_FIELDS = (
     "STATUS_TOKEN",
     "POLYMARKET_KEY_ID",
     "POLYMARKET_SECRET_KEY",
+    "ESPN_RELAY_KEY",
 )
 
 
@@ -212,6 +213,10 @@ class Settings(BaseSettings):
     POLYMARKET_KEY_ID: SecretStr | None = None
     POLYMARKET_SECRET_KEY: SecretStr | None = None
     ACCOUNT_SYNC_MINUTES: float = Field(15, gt=0)
+    # ESPN refuses some hosts' networks outright. With both set, every ESPN request goes
+    # through the relay in relay/ (run somewhere ESPN answers) instead of straight out.
+    ESPN_RELAY_URL: str | None = None
+    ESPN_RELAY_KEY: SecretStr | None = None
     # Paper trading (scanner/paper.py): follow the written rule with no money behind it.
     PAPER_ENABLED: bool = True
 

@@ -783,6 +783,12 @@ def serve_web(settings: Settings, diary: Diary, status: RuntimeStatus) -> thread
 def run(settings: Settings, once: bool = False) -> int:
     diary = Diary(settings.DATABASE_PATH)
     status = RuntimeStatus()
+    if settings.ESPN_RELAY_URL:
+        from scanner.feedgate import ESPN
+
+        key = settings.ESPN_RELAY_KEY.get_secret_value() if settings.ESPN_RELAY_KEY else ""
+        ESPN.use_relay(settings.ESPN_RELAY_URL, key)
+        log.info("ESPN requests go through the relay")
     if not once:
         serve_web(settings, diary, status)
         gamelog = None

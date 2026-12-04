@@ -140,6 +140,7 @@ All settings are environment variables. Defaults are from the build brief.
 | `STATUS_TOKEN` | none | Secret that unlocks the status and scorecard pages |
 | `POLYMARKET_KEY_ID`, `POLYMARKET_SECRET_KEY` | none | Your Polymarket US API key (polymarket.us/developer). With both set the scanner copies your activity and the exchange's anonymous combo prints into the diary, read-only; see `/export/activities.json`, `/export/combo-prints.json`, `/export/combos.json` |
 | `ACCOUNT_SYNC_MINUTES` | 15 | Minutes between those reads |
+| `ESPN_RELAY_URL`, `ESPN_RELAY_KEY` | none | Send every ESPN request through the relay in `relay/` (run on a host ESPN answers, e.g. Google Cloud Run) instead of straight out. For when ESPN refuses the scanner's own network |
 | `PAPER_ENABLED` | true | Follow the written paper-trading rule (`scanner/paper.py`) with no money behind it; the score is on `/paper` |
 
 Secrets live only in the host's secrets store. `.env` is git-ignored.
