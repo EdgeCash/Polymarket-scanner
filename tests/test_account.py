@@ -148,3 +148,23 @@ def test_export_needs_the_token_and_returns_the_rows():
     assert prints["rows"][0]["symbol"] == "caoc-abc"
     assert client.get("/export/combos.json?token=phone-secret").json()["count"] == 0
     assert client.get("/export/orders.json?token=phone-secret").status_code == 404
+
+
+def test_a_rate_limit_ends_the_pass_and_the_backfill_resumes_where_it_stopped():
+    class RateLimitError(Exception):
+        pass
+
+    trades = "/v1/rfqs/trades"
+    answers = {
+        (trades, None): {"trades": [print_(1)], "cursor": "n2"},
+        (trades, "n2"): RateLimitError("slow down"),
+    }
+    sync, diary, client = make_sync(answers)
+    summary = sync.sync_once()
+    assert "RateLimitError" in summary["error"] and summary["trades_new"] == 1
+    assert not [c for c in client.calls if c[0] == "/v1/combos"]  # the pass stopped
+    assert diary.sync_state("rfq_backfill")["cursor"] == "n2"
+    answers[(trades, "n2")] = {"trades": [print_(2, at="2026-12-02T02:00:00Z")]}
+    sync.sync_once()
+    assert diary.sync_state("rfq_backfill")["done"] is True
+    assert sync.last["held"]["combo_prints"] == 2
