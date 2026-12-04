@@ -103,7 +103,6 @@ def test_sync_stores_combo_prints_and_their_legs():
     sync, diary, client = make_sync(answers)
     summary = sync.sync_once()
     assert summary["trades_new"] == 3 and summary["combos_new"] == 1
-    assert diary.sync_state("rfq_backfill")["done"] is True
     assert diary.combos() == [{"symbol": "caoc-abc", "legs": legs}]
     assert diary.rfq_trades()[0]["price"] == 0.151
     # A symbol that turned out not to be a combo is not asked for again.
@@ -150,7 +149,7 @@ def test_export_needs_the_token_and_returns_the_rows():
     assert client.get("/export/orders.json?token=phone-secret").status_code == 404
 
 
-def test_a_rate_limit_ends_the_pass_and_the_backfill_resumes_where_it_stopped():
+def test_a_rate_limit_ends_the_pass():
     class RateLimitError(Exception):
         pass
 
@@ -163,8 +162,13 @@ def test_a_rate_limit_ends_the_pass_and_the_backfill_resumes_where_it_stopped():
     summary = sync.sync_once()
     assert "RateLimitError" in summary["error"] and summary["trades_new"] == 1
     assert not [c for c in client.calls if c[0] == "/v1/combos"]  # the pass stopped
-    assert diary.sync_state("rfq_backfill")["cursor"] == "n2"
-    answers[(trades, "n2")] = {"trades": [print_(2, at="2026-12-02T02:00:00Z")]}
+
+
+def test_only_the_newest_few_pages_of_combo_prints_are_read():
+    trades = "/v1/rfqs/trades"
+    answers = {(trades, None): {"trades": [print_(0)], "cursor": "c1"}}
+    for i in range(1, 20):
+        answers[(trades, f"c{i}")] = {"trades": [print_(i)], "cursor": f"c{i + 1}"}
+    sync, diary, client = make_sync(answers)
     sync.sync_once()
-    assert diary.sync_state("rfq_backfill")["done"] is True
-    assert sync.last["held"]["combo_prints"] == 2
+    assert len([c for c in client.calls if c[0] == trades]) == account.TRADE_PAGES_PER_PASS
