@@ -35,6 +35,8 @@ RATE_LIMIT_BACKOFF_SECONDS = 60.0  # first pause after a 429; doubles each time
 RATE_LIMIT_BACKOFF_MAX_SECONDS = 900.0  # never pause longer than 15 minutes
 FEED_FAILURE_ALERT_SECONDS = 120.0  # a source failing this long sends a message
 FEED_FAILURE_REPEAT_SECONDS = 900.0  # and repeats at most every 15 minutes
+SOURCE_BLOCK_ALERT_SECONDS = 1800.0  # a source refusing us this long sends a message
+SOURCE_BLOCK_REPEAT_SECONDS = 6 * 3600.0  # and repeats at most every six hours
 WAKE_BEFORE_KICKOFF_SECONDS = 30 * 60  # the loop wakes 30 minutes before kickoff
 FOLLOW_UP_SECONDS = (30, 120)  # re-read the buy price this long after an alert
 

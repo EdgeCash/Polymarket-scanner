@@ -603,13 +603,15 @@ class PregameScanner:
             "card": self.gamelog.last_card,
             "error": "; ".join(short_error(e) for e in errors[:2]) or None,
         }
-        log.info(
-            "game log: %s games, %d fetched, %d still to fetch, %d re-read, %d to re-read",
+        log.log(
+            logging.WARNING if errors else logging.INFO,
+            "game log: %s games, %d fetched, %d still to fetch, %d re-read, %d to re-read%s",
             self.status.gamelog["games"],
             self.status.gamelog["fetched"],
             self.status.gamelog["backlog"],
             self.status.gamelog["reread"],
             self.status.gamelog["stale"],
+            f"; {len(errors)} errors, first: {short_error(errors[0])}" if errors else "",
         )
 
     def start_thread(self) -> threading.Thread:

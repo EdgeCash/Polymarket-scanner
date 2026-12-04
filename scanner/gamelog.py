@@ -47,6 +47,7 @@ from scanner.config import (
     Settings,
 )
 from scanner.diary import FOOTBALL_GAME_VERSION, Diary
+from scanner.feedgate import ESPN, is_espn
 
 log = logging.getLogger(__name__)
 
@@ -1528,11 +1529,16 @@ class ScoreboardFeed:
         self.request_count = 0
 
     def _get(self, url: str) -> Any:
-        if self.request_count and self._gap > 0:
-            self._sleep(self._gap)
-        self.request_count += 1
         try:
-            response = self._client.get(url)
+            if is_espn(url):
+                ESPN.before()  # turned away here, a held request costs no pause either
+            if self.request_count and self._gap > 0:
+                self._sleep(self._gap)
+            self.request_count += 1
+            if is_espn(url):
+                response = ESPN.get(self._client, url)
+            else:  # the NHL's own pages: not ESPN's refusal to honour
+                response = self._client.get(url)
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:

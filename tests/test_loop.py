@@ -971,3 +971,59 @@ def test_observation_window_can_be_turned_off_and_stays_outside_the_alert_window
     clock.t = 40
     summary = scanner.scan_once()
     assert summary.candidates == 0 and summary.observations == []
+
+
+# -- a source that refuses us -------------------------------------------------
+
+
+def test_a_lasting_espn_block_is_noted_warned_about_once_and_its_end_announced(model):
+    from scanner.feedgate import FeedGate
+
+    clock = Clock()
+    scanner, _, _, sender = build(clock, model, enabled=True)
+    gate = FeedGate("ESPN", now=clock.now)
+    scanner.gate = gate
+
+    scanner._block_messages(clock.now())
+    assert sender.messages == [] and scanner.diary.events() == []
+
+    gate.record(403)
+    scanner._block_messages(clock.now())
+    assert [e["kind"] for e in scanner.diary.events()] == ["source_blocked"]
+    assert sender.messages == []  # a short refusal is not worth a message
+
+    clock.t += 1800
+    gate.record(403)
+    scanner._block_messages(clock.now())
+    scanner._block_messages(clock.now())
+    assert len(sender.messages) == 1
+    assert "ESPN is refusing the scanner's requests (HTTP 403)" in sender.messages[0]
+
+    clock.t += 5 * 3600
+    scanner._block_messages(clock.now())
+    assert len(sender.messages) == 1  # repeated at most every six hours
+    clock.t += 3600
+    scanner._block_messages(clock.now())
+    assert len(sender.messages) == 2
+
+    gate.record(200)
+    scanner._block_messages(clock.now())
+    scanner._block_messages(clock.now())
+    assert len(sender.messages) == 3 and "ESPN is answering again" in sender.messages[2]
+    kinds = [e["kind"] for e in scanner.diary.events()]
+    assert kinds.count("source_blocked") == 1 and kinds.count("source_recovered") == 1
+
+
+def test_a_block_that_ends_quickly_sends_nothing(model):
+    from scanner.feedgate import FeedGate
+
+    clock = Clock()
+    scanner, _, _, sender = build(clock, model, enabled=True)
+    scanner.gate = FeedGate("ESPN", now=clock.now)
+    scanner.gate.record(429)
+    scanner._block_messages(clock.now())
+    clock.t += 300
+    scanner.gate.record(200)
+    scanner._block_messages(clock.now())
+    assert sender.messages == []
+    assert [e["kind"] for e in scanner.diary.events()] == ["source_recovered", "source_blocked"]

@@ -26,6 +26,8 @@ scanner/
   models.py        GameState, Quote, FairPrice, Alert
   polymarket.py    read-only Polymarket US client          (milestone 2)
   scores.py        ESPN score feed client                   (milestone 3)
+  feedgate.py      the hold-off the ESPN readers share: after a refusal (403/429) nothing asks
+                   again for 5 minutes, doubling to an hour; the pages and /health say so
   matching.py      pairs each Polymarket game with ESPN     (milestone 3)
   tracker.py       freshness, two-polls-in-a-row, score age (milestone 3)
   winprob.py       win probability model                    (milestone 4)

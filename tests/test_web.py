@@ -1029,3 +1029,34 @@ def test_a_sport_without_a_report_says_where_its_absences_come_from():
     assert "<td class='left'>missed last game</td><td>63%</td><td>1.9</td>" in block
     # With nothing listed and no report there is nothing to show.
     assert _injuries_block({**sheet, "projection": {"raw": {}}}, settings) == ""
+
+
+def test_pages_say_so_while_espn_refuses_the_scanner():
+    from scanner.feedgate import ESPN
+
+    client, _ = make_client()
+    token = "?token=phone-secret"
+    for path in ("/card", "/props", "/matchups" + token):
+        assert "ESPN has refused" not in client.get(path).text
+    health = client.get("/health" + token).text
+    assert "feed trouble" not in health
+    assert (
+        client.get("/health" + token, headers={"accept": "application/json"}).json()[
+            "source_blocked"
+        ]
+        is None
+    )
+
+    ESPN.record(403)
+    for path in ("/card", "/props", "/matchups" + token):
+        page = client.get(path).text
+        assert "ESPN has refused the scanner's requests since" in page, path
+        assert "nothing is graded until it answers again" in page
+    health = client.get("/health" + token).text
+    assert "feed trouble" in health and "ESPN refusing requests (HTTP 403) since" in health
+    data = client.get("/health" + token, headers={"accept": "application/json"}).json()
+    assert data["source_blocked"]["status"] == 403 and data["source_blocked"]["refusals"] == 1
+
+    ESPN.record(200)
+    assert "ESPN has refused" not in client.get("/card").text
+    assert "feed trouble" not in client.get("/health" + token).text
