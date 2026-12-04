@@ -111,6 +111,21 @@ CREATE TABLE IF NOT EXISTS combos (
     raw TEXT,
     fetched_at TEXT NOT NULL
 );
+-- What a combo leg's market showed when the owner bought the combo (yes and no display
+-- prices from the public price history; both NULL when there was none), and the owner's
+-- own label for a ticket: "system" or "gut".
+CREATE TABLE IF NOT EXISTS leg_prices (
+    slug TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    yes REAL,
+    no REAL,
+    PRIMARY KEY (slug, at)
+);
+CREATE TABLE IF NOT EXISTS ticket_tags (
+    slug TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sync_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -2153,6 +2168,45 @@ class Diary:
                     "SELECT COUNT(*) AS n FROM combos WHERE legs IS NOT NULL"
                 ).fetchone()["n"],
             }
+
+    def all_account_activities(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT raw FROM account_activities").fetchall()
+        return [json.loads(r["raw"]) for r in rows]
+
+    def store_leg_price(self, slug: str, at: int, yes: float | None, no: float | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO leg_prices (slug, at, yes, no) VALUES (?,?,?,?)",
+                (slug, at, yes, no),
+            )
+
+    def leg_prices(self) -> dict[tuple[str, int], tuple[float, float] | None]:
+        """Every looked-up leg price: (slug, at) -> (yes, no), None where none was shown."""
+        with self._lock:
+            rows = self._conn.execute("SELECT slug, at, yes, no FROM leg_prices").fetchall()
+        return {
+            (r["slug"], r["at"]): (r["yes"], r["no"])
+            if r["yes"] is not None and r["no"] is not None
+            else None
+            for r in rows
+        }
+
+    def set_ticket_tag(self, slug: str, tag: str, at: datetime) -> None:
+        """Label a ticket "system" or "gut"; an empty tag takes the label off."""
+        with self._lock:
+            if tag:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO ticket_tags (slug, tag, at) VALUES (?,?,?)",
+                    (slug, tag, _iso(at)),
+                )
+            else:
+                self._conn.execute("DELETE FROM ticket_tags WHERE slug = ?", (slug,))
+
+    def ticket_tags(self) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT slug, tag FROM ticket_tags").fetchall()
+        return {r["slug"]: r["tag"] for r in rows}
 
     def sync_state(self, key: str) -> dict | None:
         with self._lock:

@@ -2297,6 +2297,7 @@ def render_home(
     )
     owner = (
         "Owner's pages: <a href='/health'>status</a>, <a href='/scorecard'>scorecard</a>, "
+        "<a href='/ledger'>ledger</a>, "
         f"<a href='/matchups'>matchup sheets</a> (token). Build {settings.short_commit}."
     )
     return f"""<!doctype html>
@@ -2376,6 +2377,41 @@ def create_app(settings: Settings, diary: Diary, status: RuntimeStatus) -> FastA
         else:
             page = HTMLResponse(render_health(status, settings))
         return remember(page, request, token)
+
+    @app.get("/ledger", response_class=HTMLResponse)
+    def ledger_page(
+        request: Request,
+        token: str | None = Query(default=None),
+        x_status_token: str | None = Header(default=None),
+        scanner_token: str | None = Cookie(default=None),
+    ):
+        if not authorised(token, x_status_token, scanner_token):
+            return denied()
+        from scanner.ledger_page import render_ledger
+
+        last = (status.account or {}).get("last_sync")
+        page = render_ledger(
+            diary.all_account_activities(),
+            diary.leg_prices(),
+            diary.ticket_tags(),
+            settings.TZ,
+            STYLE,
+            _local(last, settings.TZ) if last else None,
+        )
+        return remember(HTMLResponse(page), request, token)
+
+    @app.post("/ledger/tag")
+    def ledger_tag(
+        slug: str = Query(max_length=120),
+        tag: str = Query(default="", max_length=10),
+        x_status_token: str | None = Header(default=None),
+        scanner_token: str | None = Cookie(default=None),
+    ):
+        """Label one ticket "system" or "gut" (anything else takes the label off)."""
+        if not authorised(None, x_status_token, scanner_token):
+            return denied()
+        diary.set_ticket_tag(slug, tag if tag in ("system", "gut") else "", datetime.now(UTC))
+        return Response(status_code=303, headers={"Location": "/ledger"})
 
     @app.get("/export/{name}.json")
     def export(
