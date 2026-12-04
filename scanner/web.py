@@ -27,6 +27,7 @@ from scanner.card import (
 )
 from scanner.config import Settings
 from scanner.diary import Diary
+from scanner.feedgate import ESPN
 from scanner.gamelog import LOGS, SECTIONS, sheet_from_diary
 from scanner.goalies import describe as describe_goalies
 from scanner.injuries import describe as describe_injuries
@@ -150,6 +151,7 @@ class RuntimeStatus:
             "unmatched_polymarket": self.unmatched_polymarket,
             "pregame": self.pregame,
             "gamelog": self.gamelog,
+            "source_blocked": ESPN.snapshot(),  # None while ESPN is answering
         }
 
 
@@ -169,6 +171,27 @@ def _local(iso: str | None, tz: str) -> str:
     except ValueError:
         return html.escape(iso)
     return moment.astimezone(ZoneInfo(tz)).strftime("%a %-I:%M:%S %p")
+
+
+def _blocked_since(tz: str) -> str | None:
+    """When ESPN began refusing the scanner, in words, or None while it is answering."""
+    block = ESPN.snapshot()
+    if block is None:
+        return None
+    since = datetime.fromisoformat(block["since"]).astimezone(ZoneInfo(tz))
+    return f"{since.strftime('%a %b %-d, %-I:%M %p')} {_zone_label(tz)}"
+
+
+def _feed_notice(tz: str) -> str:
+    """A line for the public pages while the schedules and results cannot be read."""
+    since = _blocked_since(tz)
+    if since is None:
+        return ""
+    return (
+        f"<p class='bad'>ESPN has refused the scanner's requests since {html.escape(since)}: "
+        "the games, lines and results on this page are as they stood then, and nothing is "
+        "graded until it answers again.</p>"
+    )
 
 
 TYPE_LABELS = {"winner": "Winner", "clinched_over": "Over", "period": "Period"}
@@ -1473,6 +1496,7 @@ def render_matchups(
 <a href="/matchups">Matchups</a> · <a href="/card">Daily card</a> ·
 <a href="/props">Player lines</a></p>
 <h1>Matchups</h1>
+{_feed_notice(settings.TZ)}
 <p class="note">Upcoming games with a matchup sheet; a finished one keeps its row, with the final,
 for eight hours after its start. Times are {zone_label}.
 Game log: {log_note}.</p>
@@ -1482,7 +1506,10 @@ Game log: {log_note}.</p>
 
 def render_health(status: RuntimeStatus, settings: Settings) -> str:
     d = status.as_dict()
-    feeds_ok = not d["score_feed_failing_since"] and not d["price_feed_failing_since"]
+    blocked = _blocked_since(settings.TZ)
+    feeds_ok = (
+        not d["score_feed_failing_since"] and not d["price_feed_failing_since"] and not blocked
+    )
     rows = [
         ("Version", d["version"]),
         ("Build", settings.short_commit),
@@ -1528,6 +1555,12 @@ def render_health(status: RuntimeStatus, settings: Settings) -> str:
             else (
                 f"score failing since {d['score_feed_failing_since']}, "
                 f"price failing since {d['price_feed_failing_since']}"
+                + (
+                    f"; ESPN refusing requests (HTTP {d['source_blocked']['status']}) since "
+                    f"{blocked}, next try {_local(d['source_blocked']['retry_at'], settings.TZ)}"
+                    if blocked
+                    else ""
+                )
             ),
         ),
         ("Last error", d["last_error"] or "none"),
@@ -1802,6 +1835,7 @@ def render_card(
     )
     return f"""{_card_head(settings)}
 <h1>{html.escape(title)}</h1>
+{_feed_notice(settings.CARD_TZ)}
 {_record_strip(summary)}
 {body}
 {record}
@@ -2025,6 +2059,7 @@ def render_props_index(
     return f"""{_props_head("Player lines")}
 <p class="note"><a href="/card">Daily card</a></p>
 <h1>Player lines</h1>
+{_feed_notice(settings.CARD_TZ)}
 {_props_record(summary)}
 <p class="note">Times are {label}.</p>
 {body}

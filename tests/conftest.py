@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scanner import config
+from scanner import config, feedgate
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -59,4 +59,7 @@ def _clean_env(monkeypatch):
             monkeypatch.delenv(key, raising=False)
     # Ignore any local .env file so tests are the same on every machine.
     config.Settings.model_config["env_file"] = None
+    # The ESPN hold-off is process-wide: one test's refusal must not close it for the next.
+    feedgate.ESPN.reset()
     yield
+    feedgate.ESPN.reset()

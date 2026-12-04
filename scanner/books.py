@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from scanner.feedgate import ESPN
 from scanner.models import League, Team
 
 log = logging.getLogger(__name__)
@@ -410,7 +411,7 @@ class BookFeed:
     def fetch(self, sport: Sport, date: str) -> list[PregameEvent]:
         self.request_count += 1
         try:
-            response = self._client.get(scoreboard_url(sport, date))
+            response = ESPN.get(self._client, scoreboard_url(sport, date))
             response.raise_for_status()
             raw = response.json()
         except (httpx.HTTPError, ValueError) as exc:

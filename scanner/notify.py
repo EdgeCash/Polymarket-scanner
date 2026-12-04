@@ -246,6 +246,18 @@ def feed_failure_message(feed: str, since: datetime, tz: str) -> str:
     return f"{name} is failing (since {local_time(since, tz)})"
 
 
+def source_blocked_message(source: str, status: int | None, since: datetime, tz: str) -> str:
+    return (
+        f"{source} is refusing the scanner's requests (HTTP {status}) since "
+        f"{local_time(since, tz)}. Scores, schedules, lines and grading are frozen until it "
+        "answers; the scanner asks again at most once an hour."
+    )
+
+
+def source_recovered_message(source: str, since: datetime, tz: str) -> str:
+    return f"{source} is answering again (it had refused since {local_time(since, tz)})"
+
+
 def paused_message(cap: int) -> str:
     return f"Alerts paused for today ({cap} sent, the daily cap)"
 

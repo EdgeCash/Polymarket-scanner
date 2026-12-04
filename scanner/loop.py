@@ -26,10 +26,13 @@ from scanner.config import (
     OBSERVATION_INTERVAL_SECONDS,
     PERIOD_READS_PER_PASS,
     PERIOD_REPOLL_SECONDS,
+    SOURCE_BLOCK_ALERT_SECONDS,
+    SOURCE_BLOCK_REPEAT_SECONDS,
     WAKE_BEFORE_KICKOFF_SECONDS,
     Settings,
 )
 from scanner.diary import Diary
+from scanner.feedgate import ESPN, FeedGate
 from scanner.fees import fee_per_contract
 from scanner.matching import Match, match_games
 from scanner.models import (
@@ -52,6 +55,8 @@ from scanner.notify import (
     feed_failure_message,
     heartbeat_message,
     paused_message,
+    source_blocked_message,
+    source_recovered_message,
 )
 from scanner.periods import PeriodDecision, PeriodSides, decide, last_period, period_sides
 from scanner.polymarket import PolymarketError, PolymarketReader, RateLimited, short_error
@@ -116,8 +121,12 @@ class Scanner:
         status: RuntimeStatus | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], None] = time.sleep,
+        gate: FeedGate | None = None,
     ) -> None:
         self.settings = settings
+        self.gate = gate or ESPN  # the hold-off every ESPN reader shares
+        self.block_since: datetime | None = None  # the block this loop has noted
+        self.block_message_at: datetime | None = None
         self.reader = reader or PolymarketReader()
         self.feed = feed or ScoreFeed()
         self.notifier = notifier or Notifier(settings)
@@ -276,6 +285,35 @@ class Scanner:
                 continue
             self.feed_message_at[name] = now
             self.notifier.send_system(feed_failure_message(name, since, self.settings.TZ))
+
+    def _block_messages(self, now: datetime) -> None:
+        """Note a source's refusal in the diary, warn once it has lasted, and say when it ends."""
+        since = self.gate.blocked_since
+        if since is not None:
+            block = self.gate.snapshot() or {}
+            if self.block_since != since:
+                self.block_since = since
+                self.block_message_at = None
+                self.diary.log_event(
+                    "source_blocked", f"{self.gate.name}: HTTP {block.get('status')}", now
+                )
+            if (now - since).total_seconds() < SOURCE_BLOCK_ALERT_SECONDS:
+                return
+            last = self.block_message_at
+            if last is not None and (now - last).total_seconds() < SOURCE_BLOCK_REPEAT_SECONDS:
+                return
+            self.block_message_at = now
+            self.notifier.send_system(
+                source_blocked_message(self.gate.name, block.get("status"), since, self.settings.TZ)
+            )
+        elif self.block_since is not None:
+            self.diary.log_event("source_recovered", self.gate.name, now)
+            if self.block_message_at is not None:
+                self.notifier.send_system(
+                    source_recovered_message(self.gate.name, self.block_since, self.settings.TZ)
+                )
+            self.block_since = None
+            self.block_message_at = None
 
     def _heartbeat(self, now: datetime, games_today: int) -> None:
         today = self.history.local_date(now)
@@ -688,6 +726,7 @@ class Scanner:
             self.status.window_note = note
             # recounted every pass so the health page's count resets at local midnight
             self.status.alerts_today = self.history.count_today(now)
+            self._block_messages(now)
             if awake:
                 games_today = sum(
                     1

@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 
+from scanner.feedgate import ESPN
 from scanner.models import GameState, GameStatus, League, Side, Team
 
 log = logging.getLogger(__name__)
@@ -426,7 +427,7 @@ class ScoreFeed:
     def fetch_raw(self, league: League) -> Any:
         self.request_count += 1
         try:
-            response = self._client.get(SCOREBOARD_URLS[league])
+            response = ESPN.get(self._client, SCOREBOARD_URLS[league])
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:
