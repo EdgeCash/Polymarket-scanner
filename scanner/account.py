@@ -164,6 +164,11 @@ def activity_key(activity: dict) -> str:
         inner = activity.get(part)
         if isinstance(inner, dict) and inner.get("id"):
             return f"{part}:{inner['id']}"
+    resolution = activity.get("positionResolution")
+    if isinstance(resolution, dict) and resolution.get("marketSlug"):
+        # No id of its own, and the market details inside it change between reads (a
+        # team's record, say), so a hash of the row would store the same settlement twice.
+        return f"resolution:{resolution['marketSlug']}:{resolution.get('updateTime')}"
     canonical = json.dumps(activity, sort_keys=True, separators=(",", ":"))
     return "hash:" + hashlib.sha256(canonical.encode()).hexdigest()[:32]
 

@@ -132,6 +132,7 @@ def positions(activities: Iterable[dict]) -> list[dict]:
             entry["outcome"] = entry["outcome"] or meta.get("outcome") or ""
             if trade.get("comboLegDetails") and not entry["legs"]:
                 entry["legs"] = [_leg(d) for d in trade["comboLegDetails"]]
+    counted: set[tuple] = set()
     for activity in activities:
         resolution = activity.get("positionResolution")
         if activity.get("type") == "ACTIVITY_TYPE_POSITION_RESOLUTION" and isinstance(
@@ -139,6 +140,11 @@ def positions(activities: Iterable[dict]) -> list[dict]:
         ):
             before = resolution.get("beforePosition") or {}
             after = resolution.get("afterPosition") or {}
+            # The same settlement can be held twice (re-sent with changed market details).
+            once = (resolution.get("marketSlug"), resolution.get("updateTime"))
+            if once in counted:
+                continue
+            counted.add(once)
             entry = row(resolution.get("marketSlug") or "")
             entry["payout"] += (
                 _money(after.get("realized"))

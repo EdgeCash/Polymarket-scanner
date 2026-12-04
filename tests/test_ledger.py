@@ -103,6 +103,13 @@ def test_the_order_of_the_rows_does_not_change_the_sums():
     assert round(forward["fees"], 2) == 5.8
 
 
+def test_a_settlement_held_twice_is_counted_once():
+    again = resolve("crossd-win", 20.0, 80.0, WON_LEGS)
+    again["positionResolution"]["beforePosition"]["marketMetadata"] = {"title": "changed"}
+    rows = {r["slug"]: r for r in ledger.positions([*sample(), again])}
+    assert round(rows["crossd-win"]["net"], 2) == 78.0
+
+
 def test_cuts_by_week_size_and_tag():
     rows = ledger.positions(sample())
     weeks = dict(ledger.by_week(rows, "America/Chicago"))
