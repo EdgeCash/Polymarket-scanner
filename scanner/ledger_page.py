@@ -16,7 +16,7 @@ def _money(value: float) -> str:
 
 
 def _signed_money(value: float) -> str:
-    cls = "good" if value > 0 else "bad" if value < 0 else ""
+    cls = "ok" if value > 0 else "bad" if value < 0 else ""
     return f"<span class='{cls}'>{'+' if value > 0 else ''}{_money(value)}</span>"
 
 
