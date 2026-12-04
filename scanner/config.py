@@ -80,7 +80,13 @@ ROSTER_SPORT_KEYS = ("nfl", "nba", "nhl")  # sports whose rosters and injury rep
 SCRATCH_WINDOW_MINUTES = 50.0  # the NHL's scratch list is asked for this close to puck drop
 STARTER_WINDOW_HOURS = 12.0  # reported starting goalies are read for games this close
 STARTER_REFRESH_MINUTES = 30.0  # and the page is asked for at most this often
-SECRET_FIELDS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "STATUS_TOKEN")
+SECRET_FIELDS = (
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "STATUS_TOKEN",
+    "POLYMARKET_KEY_ID",
+    "POLYMARKET_SECRET_KEY",
+)
 
 
 class Settings(BaseSettings):
@@ -200,6 +206,12 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: SecretStr | None = None
     TELEGRAM_CHAT_ID: SecretStr | None = None
     STATUS_TOKEN: SecretStr | None = None
+    # The owner's Polymarket US API key (polymarket.us/developer). With both set the
+    # scanner reads the owner's activity and the exchange's anonymous combo prints into
+    # the diary (scanner/account.py); it never places, changes or cancels an order.
+    POLYMARKET_KEY_ID: SecretStr | None = None
+    POLYMARKET_SECRET_KEY: SecretStr | None = None
+    ACCOUNT_SYNC_MINUTES: float = Field(15, gt=0)
 
     @field_validator("LEAGUES")
     @classmethod

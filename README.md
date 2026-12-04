@@ -135,6 +135,8 @@ All settings are environment variables. Defaults are from the build brief.
 | `TELEGRAM_BOT_TOKEN` | none | Secret |
 | `TELEGRAM_CHAT_ID` | none | Secret |
 | `STATUS_TOKEN` | none | Secret that unlocks the status and scorecard pages |
+| `POLYMARKET_KEY_ID`, `POLYMARKET_SECRET_KEY` | none | Your Polymarket US API key (polymarket.us/developer). With both set the scanner copies your activity and the exchange's anonymous combo prints into the diary, read-only; see `/export/activities.json`, `/export/combo-prints.json`, `/export/combos.json` |
+| `ACCOUNT_SYNC_MINUTES` | 15 | Minutes between those reads |
 
 Secrets live only in the host's secrets store. `.env` is git-ignored.
 
