@@ -9,6 +9,18 @@ from zoneinfo import ZoneInfo
 from scanner import paper
 
 SPORT_NAMES = {"nba": "NBA player props", "cbb": "College basketball totals"}
+SIDE_NAMES = {
+    "nba": (("yes", "Yes (reaches the line)"), ("no", "No (falls short)")),
+    "cbb": (("over", "Over"), ("under", "Under")),
+}
+
+
+def _direction(leg: dict) -> str:
+    """Which way a leg leans: yes or no for a prop; over or under (from its label, since
+    either can be a total market's long side) for a total."""
+    if leg["sport"] == "cbb":
+        return "under" if leg["label"].startswith("Under") else "over"
+    return leg["side"]
 
 
 def _when(iso: str, tz: str) -> str:
@@ -97,6 +109,14 @@ def render_paper(legs: list[dict], tickets: list[dict], status: dict, tz: str, s
         + "".join(
             _leg_line(SPORT_NAMES[s], [leg for leg in legs if leg["sport"] == s])
             for s in paper.SPORTS
+        )
+        + "".join(
+            _leg_line(
+                f"{SPORT_NAMES[s]}: {name}",
+                [leg for leg in legs if leg["sport"] == s and _direction(leg) == side],
+            )
+            for s in paper.SPORTS
+            for side, name in SIDE_NAMES[s]
         )
         + _leg_line("Legs that went into a ticket", [leg for leg in legs if leg["ticket_id"]])
         + "</table>"

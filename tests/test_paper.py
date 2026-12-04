@@ -78,6 +78,11 @@ def test_a_total_uses_the_projection_on_either_side():
     assert len(legs) == 1  # one subject, the game total
     assert legs[0]["label"] == "Over 140.5" and legs[0]["gap"] >= paper.MIN_GAP
     assert paper.qualifying("cbb", event, None, []) == []
+    # Where the under is the market's long side, the labels follow the sides.
+    flipped = total("t-140u", 140.5, 0.27, 0.31)
+    flipped["marketSides"] = [{"long": True, "description": "Under"}, {"description": "Over"}]
+    leg = paper.qualifying("cbb", {"markets": [flipped]}, projection, [])[0]
+    assert leg["label"] == "Over 140.5" and leg["side"] == "no" and round(leg["ask"], 2) == 0.73
 
 
 def test_a_ticket_takes_one_leg_a_game_and_needs_three_games():
@@ -160,6 +165,8 @@ def test_a_pass_notes_legs_makes_a_ticket_and_grades_it():
     assert client.get("/paper").status_code == 401
     page = client.get("/paper?token=s3").text
     assert "Over 140.5" in page and "1 settled ticket" in page and "lost" in page
+    assert "College basketball totals: Over</th><td class='num'>2<" in page
+    assert "NBA player props: No (falls short)" in page
 
 
 def test_the_page_says_when_the_rule_has_nothing_to_work_with():
