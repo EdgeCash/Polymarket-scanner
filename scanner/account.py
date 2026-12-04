@@ -24,7 +24,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from scanner.config import Settings
@@ -36,9 +36,8 @@ log = logging.getLogger(__name__)
 READ_PATHS = ("/v1/portfolio/activities", "/v1/rfqs/trades", "/v1/combos")
 REQUEST_GAP_SECONDS = 1.0  # 0.3 drew a Cloudflare rate-limit ban after ten pages
 ACTIVITY_PAGES_PER_PASS = 20
-TRADE_PAGES_PER_PASS = 30
+TRADE_PAGES_PER_PASS = 5
 COMBOS_PER_PASS = 60
-TRADE_BACKFILL_DAYS = 14
 
 
 class AccountError(Exception):
@@ -185,34 +184,14 @@ class AccountSync:
     # -- everyone's combo prints ----------------------------------------------------
 
     def _sync_trades(self, now: datetime, summary: dict) -> None:
-        """The prints since the newest one held (with an overlap, since history arrives
-        late), then the backfill of the last fortnight from where it stopped."""
-        newest = self.diary.newest_rfq_trade_time()
-        if newest:
-            since = (datetime.fromisoformat(newest[:19]).replace(tzinfo=UTC)) - timedelta(
-                minutes=30
-            )
-            self._read_trades(since.strftime("%Y-%m-%dT%H:%M:%SZ"), None, summary)
-        state = self.diary.sync_state("rfq_backfill") or {}
-        if state.get("done"):
-            return
-        start = state.get("start") or (now - timedelta(days=TRADE_BACKFILL_DAYS)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
-        self._read_trades(start, state.get("cursor"), summary, backfill=True)
-
-    def _read_trades(
-        self, start: str, cursor: str | None, summary: dict, backfill: bool = False
-    ) -> None:
-        """Pages from ``cursor`` (or the newest) back to ``start``. The backfill notes
-        where it is after every page, so a pass cut short is taken up from there."""
+        """A sample, not a mirror: the newest few pages each pass. The exchange prints
+        some thousands of combo fills an hour, far more than one polite reader can copy,
+        and a steady sample is all the pricing work needs."""
+        cursor = None
         for _ in range(TRADE_PAGES_PER_PASS):
-            rows, cursor = self.reader.rfq_trades(cursor, start)
+            rows, cursor = self.reader.rfq_trades(cursor)
             for row in rows:
                 summary["trades_new"] += self.diary.store_rfq_trade(row)
-            if backfill:
-                state = {"start": start, "cursor": cursor} if cursor else {"done": True}
-                self.diary.set_sync_state("rfq_backfill", {"start": start, **state})
             if cursor is None:
                 return
 
