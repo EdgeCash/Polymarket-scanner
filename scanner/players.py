@@ -49,6 +49,9 @@ SPORT_STATS: dict[str, dict[str, int]] = {
         "receptions": 4,
         "pass_td": 1,
         "td": 6,
+        "pass_att": 1,
+        "completions": 1,
+        "rush_att": 2,
     },  # fmt: skip
     "cfb": {
         "pass_yards": 1,
@@ -57,6 +60,9 @@ SPORT_STATS: dict[str, dict[str, int]] = {
         "receptions": 4,
         "pass_td": 1,
         "td": 6,
+        "pass_att": 1,
+        "completions": 1,
+        "rush_att": 2,
     },  # fmt: skip
 }
 # A stat that is the sum of others in the box score: "td" is a touchdown run or caught
@@ -112,6 +118,9 @@ DISPERSION: dict[str, float] = {
     "receptions": 8.0,
     "pass_td": 4.0,
     "td": 30.0,
+    "pass_att": 30.0,
+    "completions": 30.0,
+    "rush_att": 8.0,
 }
 # Where a sport's own grading disagrees with the shared dial, its own number wins
 # (fit by maximum likelihood on a sample of 2025-26 box scores, scripts/fit_players.py).
@@ -128,6 +137,7 @@ DISPERSION_BY_SPORT: dict[str, dict[str, float]] = {
     },
     "cfb": {
         "pass_yards": 3.0, "rush_yards": 1.5, "rec_yards": 1.0, "receptions": 6.0, "pass_td": 30.0,
+        "pass_att": 12.0, "completions": 12.0,  # a college passer's work swings more
     },
 }  # fmt: skip
 # Football yards spread with their mean, not with its square: one dispersion for every
@@ -163,6 +173,9 @@ TEAM_SCALED = {
     "receptions",
     "pass_td",
     "td",
+    "pass_att",
+    "completions",
+    "rush_att",
 }
 PACE_SCALED = {"rebounds"}
 FACTOR_CLAMP = (0.7, 1.4)
@@ -170,16 +183,17 @@ FACTOR_CLAMP = (0.7, 1.4)
 # 70% of its usual points does not throw for 70% of its usual yards: on the 2025 and
 # 2026 NFL box scores a passer in such a game was given 175 yards and threw for 225,
 # and one projected 30% up was given 278 and threw for 213. The power that misses
-# least is near zero for yards and catches and a little over half for touchdown
-# passes, which are points (scripts/fit_players.py prints it).
+# least is near zero for yards and catches, nought for a passer's throws and completions
+# (a side behind throws more, not less) and a little over half for touchdowns, which
+# are points (scripts/fit_players.py prints it).
 FACTOR_POWER: dict[str, dict[str, float]] = {
     "nfl": {
         "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
-        "td": 0.6,
+        "td": 0.6, "pass_att": 0.0, "completions": 0.0, "rush_att": 0.2,
     },
     "cfb": {
         "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
-        "td": 0.6,
+        "td": 0.6, "pass_att": 0.0, "completions": 0.0, "rush_att": 0.2,
     },
 }  # fmt: skip
 # Football's box score has no playing time, but it has the work a man was given:
@@ -192,8 +206,12 @@ FOOTBALL_VOLUME = {
     "rush_yards": "rush_att",
     "rec_yards": "targets",
     "receptions": "targets",
+    "pass_att": "pass_att",
+    "completions": "pass_att",
+    "rush_att": "rush_att",
 }
-VOLUME_PRIOR = {"rush_yards": 30.0, "rec_yards": 20.0, "receptions": 20.0}  # league touches added
+# League touches added before a man's yield on each is trusted.
+VOLUME_PRIOR = {"rush_yards": 30.0, "rec_yards": 20.0, "receptions": 20.0, "rush_att": 30.0}
 VOLUME_SHARE = 0.5
 # A passer who threw at least this often in a game started it (or played most of it).
 # The man who started his side's last game is rated on his starts alone: the snaps a
