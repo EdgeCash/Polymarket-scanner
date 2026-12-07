@@ -1009,8 +1009,22 @@ point of the blend's margin beyond three, up to 8%: in the sample the top half
 by minutes played 3-7% less once the margin passed nine, and the bench more).
 The game projection says how his team's scoring should differ from its
 average against this opponent at this pace, and that scales scoring stats
-(points, assists, threes, shots, goals, yards, receptions); rebounds scale by
-the pace alone; a goalie's saves by the other side's scoring. The stat is a
+(points, assists, threes, shots, goals); rebounds scale by
+the pace alone; a goalie's saves by the other side's scoring. Football takes
+only a part of that factor (`FACTOR_POWER`: the power 0.1-0.2 for yards and
+catches, 0.6 for touchdown passes), because a side projected for 70% of its
+points does not gain 70% of its yards: on the 2025 and 2026 NFL box scores a
+passer in such a game had been given 175 yards and threw for 225. A passer
+who started his side's last game (15 throws or more) is rated on his starts
+alone, so a backup's snaps at the end of other men's games do not hold him to
+80 yards the week he starts (such passers had run 43 yards light); a runner
+or receiver is half his season's average and half his recent carries or
+targets times his yield on each. Football yards spread with their mean rather
+than its square (`VARIANCE_PER_MEAN`: the variance is 23 to 37 times the
+mean), which keeps the 80% band honest for the star and the fourth receiver
+alike where one dispersion had held 71% of one and 88% of the other. Walked
+forward over those seasons the NFL passing miss fell from 65 yards to 60 and
+college's from 73 to 66, with 79-82% of yardage lines inside the band. The stat is a
 negative binomial around that mean, with a dispersion per stat (`DISPERSION`,
 and each sport's own in `DISPERSION_BY_SPORT` where its grading differs) that
 gives a 25-point scorer the 15-to-35 range real games show, mixed over the

@@ -3,9 +3,11 @@
 What it does, in one breath. A player's rate for a stat is what he has produced
 per minute (per second on the ice in hockey, per game in football, where the
 box score gives no playing time), shrunk toward the league's rate for his
-position while his games are few. His playing time is projected from his last
-few games. The game projection says how the team's scoring should differ from
-its average against this opponent at this pace, and that scales the rate. The
+position while his games are few. In football a passer who started his side's
+last game is rated on his starts alone, and a runner or receiver half on his
+recent carries or targets. His playing time is projected from his last few
+games. The game projection says how the team's scoring should differ from its
+average against this opponent at this pace, and that scales the rate. The
 stat is then a negative binomial around that mean: a Poisson count whose rate
 is itself uncertain, with a dispersion per stat that makes a 25-point scorer
 spread over the 15-to-35 range real games show, mixed over the uncertainty in
@@ -31,7 +33,7 @@ from datetime import datetime
 
 from scanner.config import PLAYER_MAX_PMF, PLAYER_MIN_GAMES, SIM_DRAWS
 
-MODEL_VERSION = "p1"
+MODEL_VERSION = "p2"
 
 # Each sport's projected stats: the box-score key, and how many players a team
 # gets projected for it (the leaders by projected mean). Exposure is the stat
@@ -97,6 +99,15 @@ DISPERSION_BY_SPORT: dict[str, dict[str, float]] = {
         "pass_yards": 3.0, "rush_yards": 1.5, "rec_yards": 1.0, "receptions": 6.0, "pass_td": 30.0,
     },
 }  # fmt: skip
+# Football yards spread with their mean, not with its square: one dispersion for every
+# man gave a 110-yard receiver a band out to 300 and still caught too few of the
+# fourth receiver's games (the 80% band held 71% of the bottom third of lines and 88%
+# of the top). With the variance this many times the mean (k = mean / this) the band
+# holds 78-83% in every third, on the 2025 and 2026 NFL and the 2026 college box scores.
+VARIANCE_PER_MEAN: dict[str, dict[str, float]] = {
+    "nfl": {"pass_yards": 23.0, "rush_yards": 23.0, "rec_yards": 30.0},
+    "cfb": {"pass_yards": 35.0, "rush_yards": 37.0, "rec_yards": 29.0},
+}
 # A projected blowout costs the men who play most some of their minutes: in the
 # sample, basketball's top-half players by playing time played 3-7% less when the
 # projected margin passed nine, and the bench more. The expected playing time of a
@@ -123,6 +134,38 @@ TEAM_SCALED = {
 }
 PACE_SCALED = {"rebounds"}
 FACTOR_CLAMP = (0.7, 1.4)
+# How much of the team factor a football stat takes, as a power. A side projected for
+# 70% of its usual points does not throw for 70% of its usual yards: on the 2025 and
+# 2026 NFL box scores a passer in such a game was given 175 yards and threw for 225,
+# and one projected 30% up was given 278 and threw for 213. The power that misses
+# least is near zero for yards and catches and a little over half for touchdown
+# passes, which are points (scripts/fit_players.py prints it).
+FACTOR_POWER: dict[str, dict[str, float]] = {
+    "nfl": {
+        "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
+    },
+    "cfb": {
+        "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
+    },
+}  # fmt: skip
+# Football's box score has no playing time, but it has the work a man was given:
+# throws, carries and targets. Half of a runner's or receiver's line is his recent
+# work (weighted like minutes elsewhere) times what he makes of each touch, so a man
+# whose role has grown or shrunk is not held to his season's average.
+FOOTBALL_VOLUME = {
+    "pass_yards": "pass_att",
+    "pass_td": "pass_att",
+    "rush_yards": "rush_att",
+    "rec_yards": "targets",
+    "receptions": "targets",
+}
+VOLUME_PRIOR = {"rush_yards": 30.0, "rec_yards": 20.0, "receptions": 20.0}  # league touches added
+VOLUME_SHARE = 0.5
+# A passer who threw at least this often in a game started it (or played most of it).
+# The man who started his side's last game is rated on his starts alone: the snaps a
+# backup took at the end of other men's games say nothing about a game he starts, and
+# counting them had such passers 43 yards light on the sample.
+STARTER_ATTEMPTS = 15
 RECENT_GAMES = 5  # playing time is projected from this many recent games
 RECENT_WEIGHTS = (0.35, 0.25, 0.2, 0.1, 0.1)
 EXPOSURE_GRID = 15  # the mixture over playing time uses this many quantiles
@@ -228,7 +271,11 @@ def league_rates(seasons_by_id: dict[str, PlayerSeason], sport: str) -> dict[str
     return out
 
 
-def dispersion_for(sport: str, stat: str) -> float:
+def dispersion_for(sport: str, stat: str, mean: float | None = None) -> float:
+    """The stat's negative-binomial k; for football yards it grows with the line's mean."""
+    per_mean = VARIANCE_PER_MEAN.get(sport, {}).get(stat)
+    if per_mean and mean and mean > 0:
+        return mean / per_mean
     return DISPERSION_BY_SPORT.get(sport, {}).get(stat, DISPERSION[stat])
 
 
@@ -283,6 +330,54 @@ def rate_for(
     made = season.total(stat)
     played = season.exposure_total(EXPOSURE[sport])
     return (made + prior * league) / (played + prior), league
+
+
+def volume_rates(seasons_by_id: dict[str, PlayerSeason], sport: str) -> dict[str, float]:
+    """Football: the league's yield per throw, carry or target among each side's leaders."""
+    if EXPOSURE[sport] is not None:
+        return {}
+    roles = _role_players(seasons_by_id, sport)
+    out = {}
+    for stat in SPORT_STATS[sport]:
+        key = FOOTBALL_VOLUME[stat]
+        made = sum(s.total(stat) for s in seasons_by_id.values() if s.player_id in roles[stat])
+        work = sum(s.total(key) for s in seasons_by_id.values() if s.player_id in roles[stat])
+        out[stat] = made / work if work > 0 else 0.0
+    return out
+
+
+def football_rate(
+    season: PlayerSeason,
+    stat: str,
+    sport: str,
+    rates: dict[str, dict[str, float]],
+    per_touch: dict[str, float],
+) -> tuple[float, float]:
+    """(a football player's expected stat a game, the league rate it was shrunk toward).
+
+    A passer who started his side's last game is rated on his starts alone. A runner
+    or receiver is half his season's average and half his recent work times his yield
+    per touch. Where the box score carries no such work (no targets), the season's
+    average stands.
+    """
+    base, league = rate_for(season, stat, sport, rates)
+    key = FOOTBALL_VOLUME[stat]
+    work = [float(g["stats"].get(key) or 0) for g in season.games]
+    if key == "pass_att":
+        last = next((g for g in season.games if g["game_id"] == season.last_team_game), None)
+        starts = [g for g, w in zip(season.games, work, strict=True) if w >= STARTER_ATTEMPTS]
+        if last is None or not starts or (last["stats"].get(key) or 0) < STARTER_ATTEMPTS:
+            return base, league
+        made = sum(float(g["stats"].get(stat) or 0) for g in starts)
+        prior = PRIOR_EXPOSURE[sport]
+        return (made + prior * league) / (len(starts) + prior), league
+    total = sum(work)
+    if total <= 0:
+        return base, league
+    prior = VOLUME_PRIOR[stat]
+    yield_per = (season.total(stat) + prior * per_touch.get(stat, 0.0)) / (total + prior)
+    by_work = _weighted_recent(work) * yield_per
+    return VOLUME_SHARE * by_work + (1.0 - VOLUME_SHARE) * base, league
 
 
 def game_factors(projection: dict | None, slate: dict, records_avg: dict) -> dict[str, dict]:
@@ -458,6 +553,7 @@ def project_game(
     starting = starting or set()
     by_id = seasons(player_rows, sport)
     rates = league_rates(by_id, sport)
+    per_touch = volume_rates(by_id, sport)
     factors = game_factors(projection, slate, records_avg)
     exposure_key = EXPOSURE[sport]
     cap = EXPOSURE_CAP.get(sport, 1.0)
@@ -495,8 +591,12 @@ def project_game(
                     continue
                 if exposure_key is None and season.total(stat) <= 0:
                     continue  # football: only the men who have recorded the stat
-                rate, league = rate_for(season, stat, sport, rates)
+                if exposure_key is None:
+                    rate, league = football_rate(season, stat, sport, rates, per_touch)
+                else:
+                    rate, league = rate_for(season, stat, sport, rates)
                 factor = factors[team_id]["team"] if stat in TEAM_SCALED else 1.0
+                factor **= FACTOR_POWER.get(sport, {}).get(stat, 1.0)
                 if stat in PACE_SCALED:
                     factor = factors[team_id]["pace"]
                 if is_goalie:
@@ -509,7 +609,7 @@ def project_game(
                     "exposure_sd": sd,
                     "exposure_cap": cap,
                     "factor": factor,
-                    "k": dispersion_for(sport, stat),
+                    "k": dispersion_for(sport, stat, rate * mu * factor),
                     "games": len(season.games),
                     "prior": PRIOR_EXPOSURE[sport],
                     "blowout": rout,

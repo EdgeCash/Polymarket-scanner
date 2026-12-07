@@ -152,6 +152,26 @@ def report(sport: str, graded: list) -> None:
             f"  {stat:10s} n={t['graded']:5d} mae {t['mae']:6.2f} bias {t['bias']:+6.2f} "
             f"centred {t['centred']:.2f} in band {t['in_band']:.2f}  pit {deciles}"
         )
+    if sport in P.FACTOR_POWER:
+        # The share of the team factor each stat should take: the power that misses least.
+        print("  factor power by least absolute miss:")
+        for stat in P.SPORT_STATS[sport]:
+            items = [(ln, v) for ln, v, _ in graded if ln["stat"] == stat]
+            now = P.FACTOR_POWER[sport].get(stat, 1.0)
+            if not items or not now:
+                continue
+            scores = []
+            for power in (0.0, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8, 1.0):
+                miss = 0.0
+                for ln, v in items:
+                    factor = ln["params"]["factor"]
+                    miss += abs(v - ln["mean"] / factor * factor ** (power / now))
+                scores.append((power, miss / len(items)))
+            best = min(scores, key=lambda x: x[1])
+            print(
+                f"    {stat:10s} now {now:g}, best {best[0]:g}: "
+                + " ".join(f"{p:g}:{m:.2f}" for p, m in scores)
+            )
     print("  dispersion by maximum likelihood (mean log-likelihood a line):")
     by_stat: dict[str, list] = defaultdict(list)
     for line, value, _ in graded:
