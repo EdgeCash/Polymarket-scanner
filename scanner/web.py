@@ -8,6 +8,7 @@ can change any setting or send anything.
 from __future__ import annotations
 
 import html
+import math
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,7 @@ from scanner.feedgate import ESPN
 from scanner.gamelog import LOGS, SECTIONS, sheet_from_diary
 from scanner.goalies import describe as describe_goalies
 from scanner.injuries import describe as describe_injuries
-from scanner.players import SPORT_STATS, chance_over, simulate_player
+from scanner.players import SPORT_STATS, chance_over, simulate_player, stat_value
 from scanner.projection import book_margin, tuning_for
 from scanner.rest import describe as describe_rest
 from scanner.simulate import chances, ladder, seed_for, simulate, svg_heatmap, svg_histogram
@@ -709,7 +710,24 @@ STAT_LABELS = {
     "rec_yards": "Receiving yards",
     "receptions": "Receptions",
     "pass_td": "Passing TDs",
+    "td": "Anytime TD",
 }
+# Stats read as the chance of at least one, not as a median: a scorer's line is 0 or 1.
+CHANCE_STATS = {"td"}
+
+
+def chance_of_one(row: dict) -> float:
+    """The line's chance of at least one (a touchdown scored), from its distribution."""
+    pmf = row.get("pmf") or {}
+    none = pmf.get("0", pmf.get(0))
+    return 1.0 - float(none) if none is not None else 1.0 - math.exp(-float(row["mean"]))
+
+
+def line_headline(row: dict) -> str:
+    """The one number a line is known by: its median, or its chance where that says more."""
+    if row["stat"] in CHANCE_STATS and (row.get("pmf") or row.get("mean") is not None):
+        return f"{chance_of_one(row) * 100:.0f}%"
+    return str(row["median"])
 
 
 def _players_section(ps: dict, settings: Settings) -> str:
@@ -753,7 +771,7 @@ def _players_section(ps: dict, settings: Settings) -> str:
             when=html.escape(_local(r["kickoff"], settings.TZ)),
             who=html.escape(f"{r['name']} ({r['team_abbr']} v {r['opponent_abbr']})"),
             stat=html.escape(STAT_LABELS.get(r["stat"], r["stat"])),
-            line=html.escape(f"{r['median']} ({r['p10']}–{r['p90']})"),
+            line=html.escape(_line_text(r)),
             actual=html.escape(str(r["actual"])),
         )
         for r in ps.get("recent") or []
@@ -1197,6 +1215,8 @@ LADDER_STEP = {
 
 
 def _line_text(row: dict) -> str:
+    if row["stat"] in CHANCE_STATS:
+        return line_headline(row)
     return f"{row['median']} ({row['p10']}–{row['p90']})"
 
 
@@ -1324,7 +1344,8 @@ def _players_block(sheet: dict, settings: Settings) -> str:
     tables = _lines_table(sheet["sport"], [r for r in lines if not r["home"]], href, away)
     tables += _lines_table(sheet["sport"], [r for r in lines if r["home"]], href, home)
     return (
-        f"<h2>Player lines</h2>{tables}<p class='note'>Median and 80% band of each line, from "
+        f"<h2>Player lines</h2>{tables}<p class='note'>Median and 80% band of each line "
+        "(anytime TD: the chance of one), from "
         "the player's rate, his projected minutes and the game projection, graded at the final "
         f"on the scorecard. <a href='{href}'>The public page</a> has every distribution. "
         "Nothing here is a recommendation.</p>"
@@ -2102,7 +2123,8 @@ def render_props_game(sport: str, upcoming: dict, lines: list[dict], settings: S
     written = f" Lines written {html.escape(_kickoff(when, settings.CARD_TZ))}." if when else ""
     subtitle = html.escape(f"{sport.upper()}, {_kickoff(kickoff, settings.CARD_TZ)}")
     note = (
-        "Median and 80% band of each projected line; a bold figure is the actual once the game "
+        "Median and 80% band of each projected line (anytime TD: the chance of one); a bold "
+        "figure is the actual once the game "
         "is in. Open a player for the whole distribution and the chance at any line."
         f"{written} Research, not advice; nothing is placed."
     )
@@ -2180,7 +2202,9 @@ def _player_stat_section(row: dict, sport: str) -> str:
     elif row.get("outcome") == "did_not_play":
         result = " <b>Did not play.</b>"
     band = f"({row['p10']}–{row['p90']}, mean {row['mean']:.1f})"
-    return f"""<h2>{html.escape(label)}: {row["median"]} <span class="note">{band}</span></h2>
+    if row["stat"] in CHANCE_STATS:
+        band = f"to score at least one (mean {row['mean']:.2f} a game)"
+    return f"""<h2>{html.escape(label)}: {line_headline(row)} <span class="note">{band}</span></h2>
 <p class="note">{sim["draws"]:,} simulated games; the shaded bars are the 80% band.{result}</p>
 {picture}
 {_player_ladder(row)}
@@ -2211,7 +2235,7 @@ def render_props_player(
                 value = f"{value // 60}:{value % 60:02d}"
             cells += f"<td>{html.escape(str(value if value is not None else '–'))}</td>"
         for stat in stats:
-            value = g["stats"].get(stat)
+            value = stat_value(g["stats"], stat)
             cells += f"<td>{html.escape(str(value if value is not None else '–'))}</td>"
         played = "" if g["played"] else " <span class='note'>DNP</span>"
         recent_rows += (

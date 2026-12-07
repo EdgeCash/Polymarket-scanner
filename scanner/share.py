@@ -238,7 +238,7 @@ def player_svg(sport: str, upcoming: dict, lines: list[dict], settings: Settings
     """One player's lines for a game: every stat's median and band, the first stat's histogram."""
     from scanner.players import simulate_player
     from scanner.simulate import seed_for
-    from scanner.web import STAT_LABELS, _stat_order
+    from scanner.web import CHANCE_STATS, STAT_LABELS, _stat_order, line_headline
 
     lines = sorted(lines, key=lambda r: _stat_order(sport, r["stat"]))
     first = lines[0]
@@ -260,8 +260,9 @@ def player_svg(sport: str, upcoming: dict, lines: list[dict], settings: Settings
     for row in lines[:5]:
         label = STAT_LABELS.get(row["stat"], row["stat"])
         parts.append(_text(MARGIN, y, label, 20, fill=DIM))
-        parts.append(_text(MARGIN + 230, y, str(row["median"]), 30, fill=INK, font_weight="800"))
-        parts.append(_text(MARGIN + 300, y, f"{row['p10']}–{row['p90']}", 20, fill=DIM))
+        parts.append(_text(MARGIN + 230, y, line_headline(row), 30, fill=INK, font_weight="800"))
+        if row["stat"] not in CHANCE_STATS:
+            parts.append(_text(MARGIN + 300, y, f"{row['p10']}–{row['p90']}", 20, fill=DIM))
         result = _result_line(row)
         if result:
             parts.append(_text(MARGIN + 400, y, result, 18, fill=INK))

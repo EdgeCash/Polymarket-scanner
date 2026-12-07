@@ -1789,7 +1789,7 @@ class Diary:
         self, sport: str, now: datetime, grace_hours: float = 4.0, give_up_days: float = 10.0
     ) -> int:
         """Grade player lines whose game is in the log, from the player's own line in it."""
-        from scanner.players import grade_line
+        from scanner.players import grade_line, stat_value
 
         graded = 0
         with self._lock:
@@ -1819,7 +1819,7 @@ class Diary:
                 ).fetchone()
                 actual = None
                 if line is not None and line["played"]:
-                    value = json.loads(line["stats"]).get(row["stat"])
+                    value = stat_value(json.loads(line["stats"]), row["stat"])
                     actual = int(round(value)) if isinstance(value, int | float) else None
                 grade = grade_line(self._player_projection_row(row), actual)
                 self._conn.execute(

@@ -1060,3 +1060,14 @@ def test_pages_say_so_while_espn_refuses_the_scanner():
     ESPN.record(200)
     assert "ESPN has refused" not in client.get("/card").text
     assert "feed trouble" not in client.get("/health" + token).text
+
+
+def test_an_anytime_touchdown_line_reads_as_a_chance():
+    from scanner.web import _line_text, line_headline
+
+    row = {"stat": "td", "median": 0, "p10": 0, "p90": 1, "mean": 0.5, "pmf": {"0": 0.6, "1": 0.4}}
+    assert line_headline(row) == "40%" and _line_text(row) == "40%"
+    assert line_headline({**row, "pmf": None}) == "39%"  # from the mean, as a Poisson
+    assert _line_text({**row, "stat": "rush_yards", "median": 60, "p10": 20, "p90": 110}) == (
+        "60 (20–110)"
+    )
