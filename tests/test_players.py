@@ -177,7 +177,7 @@ def test_project_game_writes_the_leaders_lines_for_both_sides():
     }
     top = max(by_stat["points"], key=lambda r: r["mean"])
     assert top["name"] == "Jayson Tatum" and top["team_abbr"] == "BOS" and top["home"] is True
-    assert top["opponent_abbr"] == "BKN" and top["kickoff"] == kickoff and top["model"] == "p1"
+    assert top["opponent_abbr"] == "BKN" and top["kickoff"] == kickoff and top["model"] == "p2"
     assert 26 < top["mean"] < 34 and top["p10"] < top["median"] < top["p90"]
     assert top["params"]["games"] == 3 and top["params"]["exposure_mu"] == 42.0
     assert top["params"]["factor"] == pytest.approx(118.0 / averages[record.home.team_id])
@@ -345,7 +345,91 @@ def test_a_projected_rout_trims_the_heavy_minutes_players_playing_time():
     # Each sport's own dispersion where it was fit, the shared dial elsewhere.
     assert dispersion_for("cbb", "points") == 4.0 and dispersion_for("nba", "points") == 6.0
     assert dispersion_for("nhl", "goals") == DISPERSION["goals"]
-    assert dispersion_for("nfl", "rec_yards") == 1.0
+    assert dispersion_for("nfl", "receptions") == 10.0
+    # Football yards: the variance is a multiple of the mean, so k grows with the line.
+    assert dispersion_for("nfl", "rec_yards", 90.0) == pytest.approx(3.0)
+    assert dispersion_for("nfl", "rec_yards", 30.0) == pytest.approx(1.0)
+
+
+def test_a_passer_who_started_last_time_is_rated_on_his_starts_alone():
+    from scanner.players import PlayerSeason, football_rate, volume_rates
+
+    def passer(player_id, team, games):
+        season = PlayerSeason(player_id, player_id, team, team, None)
+        season.games = [
+            {"game_id": f"g{i}", "stats": {"pass_yards": y, "pass_att": a}}
+            for i, (y, a) in games.items()
+        ]
+        season.last_team_game = "g3"
+        return season
+
+    by_id = {
+        # Two kneel-down appearances, then the start.
+        "backup": passer("backup", "A", {1: (8, 2), 2: (0, 1), 3: (240, 34)}),
+        "starter": passer("starter", "A", {0: (280, 36), 1: (260, 33), 2: (300, 38)}),
+        "other": passer("other", "B", {1: (250, 35), 2: (230, 30), 3: (270, 36)}),
+    }
+    rates = league_rates(by_id, "nfl")
+    per_touch = volume_rates(by_id, "nfl")
+    league = rates[""]["pass_yards"]
+    old, _ = rate_for(by_id["backup"], "pass_yards", "nfl", rates)
+    new, _ = football_rate(by_id["backup"], "pass_yards", "nfl", rates, per_touch)
+    assert new == pytest.approx((240 + 2 * league) / 3) and new > old + 50
+    # The man who did not start the side's last game keeps his season's average.
+    kept, _ = football_rate(by_id["starter"], "pass_yards", "nfl", rates, per_touch)
+    assert kept == pytest.approx(rate_for(by_id["starter"], "pass_yards", "nfl", rates)[0])
+
+
+def test_a_receivers_line_follows_his_recent_targets():
+    from scanner.players import PlayerSeason, football_rate, volume_rates
+
+    def receiver(player_id, targets):
+        season = PlayerSeason(player_id, player_id, "A", "A", None)
+        season.games = [
+            {"game_id": f"g{i}", "stats": {"rec_yards": 8 * t, "receptions": t // 2, "targets": t}}
+            for i, t in enumerate(targets)
+        ]
+        return season
+
+    by_id = {"rising": receiver("rising", [2, 2, 4, 10, 12]), "flat": receiver("flat", [6] * 5)}
+    rates = league_rates(by_id, "nfl")
+    per_touch = volume_rates(by_id, "nfl")
+    assert per_touch["rec_yards"] == pytest.approx(8.0)
+    rising, _ = football_rate(by_id["rising"], "rec_yards", "nfl", rates, per_touch)
+    flat, _ = football_rate(by_id["flat"], "rec_yards", "nfl", rates, per_touch)
+    assert flat == pytest.approx(48.0) and rising > 55  # the same 30 targets, lately more
+    # No targets in the box score (some college games): the season's average stands.
+    for game in by_id["flat"].games:
+        game["stats"]["targets"] = None
+    bare, _ = football_rate(by_id["flat"], "rec_yards", "nfl", rates, per_touch)
+    assert bare == pytest.approx(rate_for(by_id["flat"], "rec_yards", "nfl", rates)[0])
+
+
+def test_football_takes_only_part_of_the_team_factor():
+    diary = Diary(":memory:")
+    nfl = parse_game_summary(load_fixture("espn_nfl_summary_final.json"), "nfl")
+    diary.store_football_game(nfl, NOW)
+    diary.store_football_game(replace(nfl, game_id="f2", date=nfl.date + timedelta(days=7)), NOW)
+    rows = diary.player_games("nfl")
+    averages = team_averages(diary.football_games("nfl"), "nfl")
+    slate = {
+        "game_id": "up",
+        "home": {"team_id": nfl.home.team_id, "abbreviation": "CLE"},
+        "away": {"team_id": nfl.away.team_id, "abbreviation": "PIT"},
+    }
+    low = {"raw": {"home": 0.0, "away": 0.0, "total": 0.0}, "league": {"points": 22.0}}
+    plain = project_game("nfl", slate, NOW, None, rows, averages, NOW)
+    tough = project_game("nfl", slate, NOW, low, rows, averages, NOW)
+
+    def passer(lines, stat):
+        return next(r for r in lines if r["stat"] == stat and r["name"] == "Aaron Rodgers")
+
+    # The factor is clamped at 0.7; yards take the power 0.15 of it, touchdown passes 0.6.
+    assert passer(tough, "pass_yards")["params"]["factor"] == pytest.approx(0.7**0.15)
+    assert passer(tough, "pass_td")["params"]["factor"] == pytest.approx(0.7**0.6)
+    assert passer(tough, "pass_yards")["mean"] > 0.94 * passer(plain, "pass_yards")["mean"]
+    yards = passer(plain, "pass_yards")
+    assert yards["params"]["k"] == pytest.approx(yards["mean"] / 23.0, rel=1e-3)
 
 
 def test_the_lines_carry_the_rout_factor_and_the_sports_dispersion():
