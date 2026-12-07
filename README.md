@@ -1022,7 +1022,13 @@ or receiver is half his season's average and half his recent carries or
 targets times his yield on each. Football yards spread with their mean rather
 than its square (`VARIANCE_PER_MEAN`: the variance is 23 to 37 times the
 mean), which keeps the 80% band honest for the star and the fourth receiver
-alike where one dispersion had held 71% of one and 88% of the other. Walked
+alike where one dispersion had held 71% of one and 88% of the other. The
+anytime touchdown line (`td`: touchdowns run or caught, six men a side) is too
+rare a thing to rate a man on his own, so it is his carries and targets
+(catches in college, whose box scores carry no targets), half the season's and
+half the recent, times his own scoring rate on each shrunk hard toward the
+league's (`TD_PRIOR`); the pages show it as the chance of at least one, and
+over the same seasons a line that said 35% scored 35% of the time. Walked
 forward over those seasons the NFL passing miss fell from 65 yards to 60 and
 college's from 73 to 66, with 79-82% of yardage lines inside the band. The stat is a
 negative binomial around that mean, with a dispersion per stat (`DISPERSION`,

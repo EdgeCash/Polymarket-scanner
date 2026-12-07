@@ -42,9 +42,39 @@ SPORT_STATS: dict[str, dict[str, int]] = {
     "nba": {"points": 8, "rebounds": 8, "assists": 8, "three_made": 6},
     "cbb": {"points": 7, "rebounds": 7, "assists": 5},
     "nhl": {"shots": 10, "goals": 10, "assists": 10, "saves": 1},
-    "nfl": {"pass_yards": 1, "rush_yards": 2, "rec_yards": 4, "receptions": 4, "pass_td": 1},
-    "cfb": {"pass_yards": 1, "rush_yards": 2, "rec_yards": 4, "receptions": 4, "pass_td": 1},
+    "nfl": {
+        "pass_yards": 1,
+        "rush_yards": 2,
+        "rec_yards": 4,
+        "receptions": 4,
+        "pass_td": 1,
+        "td": 6,
+    },  # fmt: skip
+    "cfb": {
+        "pass_yards": 1,
+        "rush_yards": 2,
+        "rec_yards": 4,
+        "receptions": 4,
+        "pass_td": 1,
+        "td": 6,
+    },  # fmt: skip
 }
+# A stat that is the sum of others in the box score: "td" is a touchdown run or caught
+# (the anytime scorer's count; a thrown one is the passer's, and returns are not here).
+DERIVED_STATS: dict[str, tuple[str, ...]] = {"td": ("rush_td", "rec_td")}
+
+
+def stat_value(stats: dict, stat: str):
+    """A stat from a box-score line, summing its parts where it is a derived one."""
+    parts = DERIVED_STATS.get(stat)
+    if parts is None:
+        return stats.get(stat)
+    values = [stats.get(part) for part in parts]
+    if all(v is None for v in values):
+        return None
+    return sum(v or 0 for v in values)
+
+
 EXPOSURE: dict[str, str | None] = {
     "nba": "minutes",
     "cbb": "minutes",
@@ -81,6 +111,7 @@ DISPERSION: dict[str, float] = {
     "rec_yards": 2.0,
     "receptions": 8.0,
     "pass_td": 4.0,
+    "td": 30.0,
 }
 # Where a sport's own grading disagrees with the shared dial, its own number wins
 # (fit by maximum likelihood on a sample of 2025-26 box scores, scripts/fit_players.py).
@@ -131,6 +162,7 @@ TEAM_SCALED = {
     "rec_yards",
     "receptions",
     "pass_td",
+    "td",
 }
 PACE_SCALED = {"rebounds"}
 FACTOR_CLAMP = (0.7, 1.4)
@@ -143,9 +175,11 @@ FACTOR_CLAMP = (0.7, 1.4)
 FACTOR_POWER: dict[str, dict[str, float]] = {
     "nfl": {
         "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
+        "td": 0.6,
     },
     "cfb": {
         "pass_yards": 0.15, "rush_yards": 0.2, "rec_yards": 0.15, "receptions": 0.1, "pass_td": 0.6,
+        "td": 0.6,
     },
 }  # fmt: skip
 # Football's box score has no playing time, but it has the work a man was given:
@@ -166,6 +200,13 @@ VOLUME_SHARE = 0.5
 # backup took at the end of other men's games say nothing about a game he starts, and
 # counting them had such passers 43 yards light on the sample.
 STARTER_ATTEMPTS = 15
+# Touchdowns are too few to rate a man on his own: a season is a handful. His line is
+# his carries and targets (catches where the box score has no targets, as in college),
+# half the season's and half the recent, times his own scoring rate on each, shrunk
+# hard toward the league's (this many league carries and targets added). On the 2025
+# and 2026 NFL box scores that called a score better than his touchdowns a game did
+# (log loss 0.488 against 0.514), and the college sample agreed.
+TD_PRIOR = {"rush": 150.0, "catch": 80.0}
 RECENT_GAMES = 5  # playing time is projected from this many recent games
 RECENT_WEIGHTS = (0.35, 0.25, 0.2, 0.1, 0.1)
 EXPOSURE_GRID = 15  # the mixture over playing time uses this many quantiles
@@ -187,7 +228,7 @@ class PlayerSeason:
     played_last: bool = False
 
     def total(self, stat: str) -> float:
-        return float(sum(g["stats"].get(stat) or 0 for g in self.games))
+        return float(sum(stat_value(g["stats"], stat) or 0 for g in self.games))
 
     def exposure_total(self, key: str | None) -> float:
         if key is None:
@@ -339,6 +380,8 @@ def volume_rates(seasons_by_id: dict[str, PlayerSeason], sport: str) -> dict[str
     roles = _role_players(seasons_by_id, sport)
     out = {}
     for stat in SPORT_STATS[sport]:
+        if stat not in FOOTBALL_VOLUME:
+            continue
         key = FOOTBALL_VOLUME[stat]
         made = sum(s.total(stat) for s in seasons_by_id.values() if s.player_id in roles[stat])
         work = sum(s.total(key) for s in seasons_by_id.values() if s.player_id in roles[stat])
@@ -378,6 +421,39 @@ def football_rate(
     yield_per = (season.total(stat) + prior * per_touch.get(stat, 0.0)) / (total + prior)
     by_work = _weighted_recent(work) * yield_per
     return VOLUME_SHARE * by_work + (1.0 - VOLUME_SHARE) * base, league
+
+
+def touchdown_yields(seasons_by_id: dict[str, PlayerSeason], sport: str) -> dict:
+    """The league's touchdowns per carry and per target (per catch without targets)."""
+    if EXPOSURE[sport] is not None or "td" not in SPORT_STATS[sport]:
+        return {}
+    total = {
+        key: sum(s.total(key) for s in seasons_by_id.values())
+        for key in ("rush_td", "rec_td", "rush_att", "targets", "receptions")
+    }
+    catch = "targets" if total["targets"] > 0 else "receptions"
+    return {
+        "catch": catch,
+        "rush_rate": total["rush_td"] / total["rush_att"] if total["rush_att"] else 0.0,
+        "catch_rate": total["rec_td"] / total[catch] if total[catch] else 0.0,
+    }
+
+
+def touchdown_rate(season: PlayerSeason, yields: dict) -> tuple[float, float]:
+    """(a player's expected touchdowns run or caught a game, the league's per carry)."""
+    if not yields or not season.games:
+        return 0.0, 0.0
+    mean = 0.0
+    for work_key, made_key, kind in (
+        ("rush_att", "rush_td", "rush"),
+        (yields["catch"], "rec_td", "catch"),
+    ):
+        work = [float(g["stats"].get(work_key) or 0) for g in season.games]
+        total, prior = sum(work), TD_PRIOR[kind]
+        per = (season.total(made_key) + prior * yields[f"{kind}_rate"]) / (total + prior)
+        usual = VOLUME_SHARE * _weighted_recent(work) + (1 - VOLUME_SHARE) * total / len(work)
+        mean += usual * per
+    return mean, yields["rush_rate"]
 
 
 def game_factors(projection: dict | None, slate: dict, records_avg: dict) -> dict[str, dict]:
@@ -554,6 +630,7 @@ def project_game(
     by_id = seasons(player_rows, sport)
     rates = league_rates(by_id, sport)
     per_touch = volume_rates(by_id, sport)
+    td_yields = touchdown_yields(by_id, sport)
     factors = game_factors(projection, slate, records_avg)
     exposure_key = EXPOSURE[sport]
     cap = EXPOSURE_CAP.get(sport, 1.0)
@@ -589,9 +666,13 @@ def project_game(
             for stat in stats:
                 if (stat == "saves") != is_goalie:
                     continue
-                if exposure_key is None and season.total(stat) <= 0:
+                if stat == "td":
+                    rate, league = touchdown_rate(season, td_yields)
+                    if rate <= 0:
+                        continue  # a man with no carry or target
+                elif exposure_key is None and season.total(stat) <= 0:
                     continue  # football: only the men who have recorded the stat
-                if exposure_key is None:
+                elif exposure_key is None:
                     rate, league = football_rate(season, stat, sport, rates, per_touch)
                 else:
                     rate, league = rate_for(season, stat, sport, rates)

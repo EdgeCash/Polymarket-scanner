@@ -136,7 +136,7 @@ def walk(games: list[dict], sport: str) -> list[tuple[dict, int, dict]]:
                 pl = actual.get(line["player_id"])
                 if pl is None or not pl["played"]:
                     continue
-                value = int(pl["stats"].get(line["stat"]) or 0)
+                value = int(P.stat_value(pl["stats"], line["stat"]) or 0)
                 grade = P.grade_line(line, value)
                 graded.append((line, value, grade))
     return graded

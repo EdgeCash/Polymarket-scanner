@@ -294,7 +294,11 @@ def test_hockey_and_football_lines_use_their_own_exposure():
         "rec_yards": 8,
         "receptions": 8,
         "pass_td": 2,
+        "td": 12,
     }
+    scorer = max(stats["td"], key=lambda r: r["mean"])
+    assert 0.05 < 1 - scorer["pmf"]["0"] < 0.9 and scorer["params"]["k"] == 30.0
+    assert all(0 < r["mean"] < 2 for r in stats["td"])
     rodgers = next(r for r in stats["pass_yards"] if r["name"] == "Aaron Rodgers")
     assert rodgers["params"]["exposure_mu"] == 1.0 and rodgers["params"]["exposure_sd"] == 0.0
     assert 220 < rodgers["mean"] < 320 and rodgers["p10"] < 299 < rodgers["p90"]
@@ -519,3 +523,34 @@ def test_a_reported_starter_gets_a_line_though_he_sat_out_the_last_game():
     assert not [r for r in without if r["player_id"] == tatum]
     named = project_game("nba", slate, kickoff, None, sat, averages, NOW, None, {tatum})
     assert [r for r in named if r["player_id"] == tatum and r["stat"] == "points"]
+
+
+def test_a_scorers_line_is_his_work_times_a_rate_shrunk_hard_toward_the_league():
+    from scanner.players import PlayerSeason, stat_value, touchdown_rate, touchdown_yields
+
+    def back(player_id, carries, scores):
+        season = PlayerSeason(player_id, player_id, "A", "A", None)
+        season.games = [
+            {"game_id": f"g{i}", "stats": {"rush_att": c, "rush_td": t, "targets": 0, "rec_td": 0}}
+            for i, (c, t) in enumerate(zip(carries, scores, strict=True))
+        ]
+        return season
+
+    by_id = {
+        "hot": back("hot", [20, 20, 20, 20], [2, 1, 2, 1]),  # six in 80 carries
+        "cold": back("cold", [20, 20, 20, 20], [0, 0, 0, 0]),
+        "spare": back("spare", [2, 2, 2, 2], [0, 0, 0, 0]),
+    }
+    yields = touchdown_yields(by_id, "nfl")
+    assert yields["catch"] == "receptions"  # no targets in these box scores
+    assert yields["rush_rate"] == pytest.approx(6 / 168)
+    hot, _ = touchdown_rate(by_id["hot"], yields)
+    cold, _ = touchdown_rate(by_id["cold"], yields)
+    spare, _ = touchdown_rate(by_id["spare"], yields)
+    # The same work: the scorer is ahead, but nowhere near his 1.5 a game, and the
+    # man yet to score is not at nought.
+    assert 0.6 < hot < 1.0 and 0.3 < cold < hot and spare < 0.1
+    assert by_id["hot"].total("td") == 6
+    assert stat_value({"rush_td": 1, "rec_td": None}, "td") == 1
+    assert stat_value({"rush_yards": 40}, "td") is None and stat_value({"a": 3}, "a") == 3
+    assert touchdown_yields(by_id, "nba") == {}
