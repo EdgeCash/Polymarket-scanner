@@ -1032,7 +1032,15 @@ over the same seasons a line that said 35% scored 35% of the time. A passer's
 throws and completions and the two leading runners' carries are lines too,
 rated the same way as their yards and untouched by the team factor for the
 passer (a side behind throws more, not less): the miss is 7 throws, 5
-completions and 4 carries, with 80% inside the band. Walked
+completions and 4 carries, with 80% inside the band. Scrimmage yards
+and fantasy points (a point a catch) are a man's own lines for their parts
+added up (`COMPOSED_OF`), so a passer's starts and a scorer's shrunk rate
+carry over, with interceptions and lost fumbles at his season's average;
+two-point tries, returns and kicking are not in a player's line and are not
+counted. Both run about 7% high on the NFL sample (63 yards given against 59
+gained, 12.3 points against 11.5), as the receiving lines they are built on
+do, though the median sits near the middle (47-48% above it) and the band
+holds 80%. Walked
 forward over those seasons the NFL passing miss fell from 65 yards to 60 and
 college's from 73 to 66, with 79-82% of yardage lines inside the band. The stat is a
 negative binomial around that mean, with a dispersion per stat (`DISPERSION`,
