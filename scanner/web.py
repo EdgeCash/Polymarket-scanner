@@ -714,6 +714,8 @@ STAT_LABELS = {
     "pass_att": "Pass attempts",
     "completions": "Completions",
     "rush_att": "Rush attempts",
+    "scrimmage_yards": "Scrimmage yards",
+    "fantasy_points": "Fantasy points (PPR)",
 }
 # Stats read as the chance of at least one, not as a median: a scorer's line is 0 or 1.
 CHANCE_STATS = {"td"}
@@ -1217,6 +1219,8 @@ LADDER_STEP = {
     "pass_att": 3,
     "completions": 2,
     "rush_att": 2,
+    "scrimmage_yards": 10,
+    "fantasy_points": 2,
 }
 
 

@@ -52,6 +52,8 @@ SPORT_STATS: dict[str, dict[str, int]] = {
         "pass_att": 1,
         "completions": 1,
         "rush_att": 2,
+        "scrimmage_yards": 4,
+        "fantasy_points": 6,
     },  # fmt: skip
     "cfb": {
         "pass_yards": 1,
@@ -63,11 +65,46 @@ SPORT_STATS: dict[str, dict[str, int]] = {
         "pass_att": 1,
         "completions": 1,
         "rush_att": 2,
+        "scrimmage_yards": 4,
+        "fantasy_points": 6,
     },  # fmt: skip
 }
-# A stat that is the sum of others in the box score: "td" is a touchdown run or caught
-# (the anytime scorer's count; a thrown one is the passer's, and returns are not here).
-DERIVED_STATS: dict[str, tuple[str, ...]] = {"td": ("rush_td", "rec_td")}
+# A stat made of others in the box score, each part with its weight: "td" is a
+# touchdown run or caught (the anytime scorer's count; a thrown one is the passer's,
+# and returns are not here), scrimmage yards are run and caught together, and fantasy
+# points are the usual full-point-a-catch scoring (two-point tries, returns and
+# kicking are not in a player's line and are not counted).
+DERIVED_STATS: dict[str, dict[str, float]] = {
+    "td": {"rush_td": 1, "rec_td": 1},
+    "scrimmage_yards": {"rush_yards": 1, "rec_yards": 1},
+    "fantasy_points": {
+        "pass_yards": 0.04,
+        "pass_td": 4,
+        "interceptions_thrown": -2,
+        "rush_yards": 0.1,
+        "rush_td": 6,
+        "rec_yards": 0.1,
+        "rec_td": 6,
+        "receptions": 1,
+        "fumbles_lost": -2,
+    },
+}
+# The same stats as the model builds them: from its own lines for the parts, so a
+# passer's starts, a runner's recent work and a scorer's shrunk rate all carry over.
+# The parts that only cost points have no line and go in at the season's average.
+COMPOSED_OF: dict[str, dict[str, float]] = {
+    "scrimmage_yards": {"rush_yards": 1, "rec_yards": 1},
+    "fantasy_points": {
+        "pass_yards": 0.04,
+        "pass_td": 4,
+        "rush_yards": 0.1,
+        "rec_yards": 0.1,
+        "receptions": 1,
+        "td": 6,
+        "interceptions_thrown": -2,
+        "fumbles_lost": -2,
+    },
+}
 
 
 def stat_value(stats: dict, stat: str):
@@ -75,10 +112,11 @@ def stat_value(stats: dict, stat: str):
     parts = DERIVED_STATS.get(stat)
     if parts is None:
         return stats.get(stat)
-    values = [stats.get(part) for part in parts]
-    if all(v is None for v in values):
+    values = [(stats.get(part), weight) for part, weight in parts.items()]
+    if all(v is None for v, _ in values):
         return None
-    return sum(v or 0 for v in values)
+    total = sum((v or 0) * weight for v, weight in values)
+    return round(total, 2) if isinstance(total, float) else total
 
 
 EXPOSURE: dict[str, str | None] = {
@@ -121,6 +159,8 @@ DISPERSION: dict[str, float] = {
     "pass_att": 30.0,
     "completions": 30.0,
     "rush_att": 8.0,
+    "scrimmage_yards": 2.0,
+    "fantasy_points": 4.0,
 }
 # Where a sport's own grading disagrees with the shared dial, its own number wins
 # (fit by maximum likelihood on a sample of 2025-26 box scores, scripts/fit_players.py).
@@ -146,9 +186,15 @@ DISPERSION_BY_SPORT: dict[str, dict[str, float]] = {
 # of the top). With the variance this many times the mean (k = mean / this) the band
 # holds 78-83% in every third, on the 2025 and 2026 NFL and the 2026 college box scores.
 VARIANCE_PER_MEAN: dict[str, dict[str, float]] = {
-    "nfl": {"pass_yards": 23.0, "rush_yards": 23.0, "rec_yards": 30.0},
-    "cfb": {"pass_yards": 35.0, "rush_yards": 37.0, "rec_yards": 29.0},
-}
+    "nfl": {
+        "pass_yards": 23.0, "rush_yards": 23.0, "rec_yards": 30.0,
+        "scrimmage_yards": 27.0, "fantasy_points": 3.5,
+    },
+    "cfb": {
+        "pass_yards": 35.0, "rush_yards": 37.0, "rec_yards": 29.0,
+        "scrimmage_yards": 27.0, "fantasy_points": 3.5,
+    },
+}  # fmt: skip
 # A projected blowout costs the men who play most some of their minutes: in the
 # sample, basketball's top-half players by playing time played 3-7% less when the
 # projected margin passed nine, and the bench more. The expected playing time of a
@@ -399,7 +445,7 @@ def volume_rates(seasons_by_id: dict[str, PlayerSeason], sport: str) -> dict[str
     out = {}
     for stat in SPORT_STATS[sport]:
         if stat not in FOOTBALL_VOLUME:
-            continue
+            continue  # touchdowns and the composed stats have their own way
         key = FOOTBALL_VOLUME[stat]
         made = sum(s.total(stat) for s in seasons_by_id.values() if s.player_id in roles[stat])
         work = sum(s.total(key) for s in seasons_by_id.values() if s.player_id in roles[stat])
@@ -681,26 +727,54 @@ def project_game(
             mu *= rout
             if boost > 1.0 and not is_goalie:
                 mu = min(mu * boost, cap)
-            for stat in stats:
-                if (stat == "saves") != is_goalie:
-                    continue
+
+            def part(
+                stat: str,
+                season=season,
+                is_goalie=is_goalie,
+                own=factors[team_id],
+                other=factors[opponent["team_id"]],
+            ) -> tuple[float, float, float] | None:
+                """(rate, league rate, factor) of one stat for this man, None for no line."""
                 if stat == "td":
                     rate, league = touchdown_rate(season, td_yields)
                     if rate <= 0:
-                        continue  # a man with no carry or target
+                        return None  # a man with no carry or target
                 elif exposure_key is None and season.total(stat) <= 0:
-                    continue  # football: only the men who have recorded the stat
+                    return None  # football: only the men who have recorded the stat
                 elif exposure_key is None:
                     rate, league = football_rate(season, stat, sport, rates, per_touch)
                 else:
                     rate, league = rate_for(season, stat, sport, rates)
-                factor = factors[team_id]["team"] if stat in TEAM_SCALED else 1.0
+                factor = own["team"] if stat in TEAM_SCALED else 1.0
                 factor **= FACTOR_POWER.get(sport, {}).get(stat, 1.0)
                 if stat in PACE_SCALED:
-                    factor = factors[team_id]["pace"]
+                    factor = own["pace"]
                 if is_goalie:
                     # A goalie faces the other side's shots: scale by their scoring instead.
-                    factor = factors[opponent["team_id"]]["team"]
+                    factor = other["team"]
+                return rate, league, factor
+
+            for stat in stats:
+                if (stat == "saves") != is_goalie:
+                    continue
+                if stat in COMPOSED_OF:
+                    # The sum of the man's own lines for the parts, each already scaled.
+                    rate = 0.0
+                    for name, weight in COMPOSED_OF[stat].items():
+                        if name in stats:
+                            made = part(name)
+                            rate += weight * made[0] * made[2] if made else 0.0
+                        else:
+                            rate += weight * season.total(name) / len(season.games)
+                    if rate <= 0:
+                        continue
+                    league, factor = rates.get("", {}).get(stat, 0.0), 1.0
+                else:
+                    made = part(stat)
+                    if made is None:
+                        continue
+                    rate, league, factor = made
                 params = {
                     "rate": rate,
                     "league_rate": league,

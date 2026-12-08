@@ -298,7 +298,17 @@ def test_hockey_and_football_lines_use_their_own_exposure():
         "pass_att": 2,
         "completions": 2,
         "rush_att": 4,
+        "scrimmage_yards": 8,
+        "fantasy_points": 12,
     }
+    by_key = {(r["player_id"], r["stat"]): r for r in lines}
+    runner = max(stats["scrimmage_yards"], key=lambda r: r["mean"])
+    parts = [by_key.get((runner["player_id"], s)) for s in ("rush_yards", "rec_yards")]
+    # Scrimmage yards are the man's own rushing and receiving lines together.
+    assert runner["mean"] == pytest.approx(sum(r["mean"] for r in parts if r), rel=0.02)
+    assert runner["params"]["k"] == pytest.approx(runner["params"]["rate"] / 27.0)
+    passer = next(r for r in stats["fantasy_points"] if r["name"] == "Aaron Rodgers")
+    assert 8 < passer["mean"] < 30 and passer["params"]["factor"] == 1.0
     throws = next(r for r in stats["pass_att"] if r["name"] == "Aaron Rodgers")
     caught = next(r for r in stats["completions"] if r["name"] == "Aaron Rodgers")
     assert 20 < caught["median"] < throws["median"] < 50 and throws["params"]["factor"] == 1.0
@@ -560,4 +570,9 @@ def test_a_scorers_line_is_his_work_times_a_rate_shrunk_hard_toward_the_league()
     assert by_id["hot"].total("td") == 6
     assert stat_value({"rush_td": 1, "rec_td": None}, "td") == 1
     assert stat_value({"rush_yards": 40}, "td") is None and stat_value({"a": 3}, "a") == 3
+    assert stat_value({"rush_yards": 40, "rec_yards": 25}, "scrimmage_yards") == 65
+    line = {"rush_yards": 80, "rush_td": 1, "receptions": 3, "rec_yards": 24, "fumbles_lost": 1}
+    assert stat_value(line, "fantasy_points") == pytest.approx(8 + 6 + 3 + 2.4 - 2)
+    passing = {"pass_yards": 250, "pass_td": 2, "interceptions_thrown": 1}
+    assert stat_value(passing, "fantasy_points") == pytest.approx(10 + 8 - 2)
     assert touchdown_yields(by_id, "nba") == {}
