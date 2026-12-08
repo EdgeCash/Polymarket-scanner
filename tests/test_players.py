@@ -295,7 +295,14 @@ def test_hockey_and_football_lines_use_their_own_exposure():
         "receptions": 8,
         "pass_td": 2,
         "td": 12,
+        "pass_att": 2,
+        "completions": 2,
+        "rush_att": 4,
     }
+    throws = next(r for r in stats["pass_att"] if r["name"] == "Aaron Rodgers")
+    caught = next(r for r in stats["completions"] if r["name"] == "Aaron Rodgers")
+    assert 20 < caught["median"] < throws["median"] < 50 and throws["params"]["factor"] == 1.0
+    assert all(2 < r["mean"] < 35 for r in stats["rush_att"])
     scorer = max(stats["td"], key=lambda r: r["mean"])
     assert 0.05 < 1 - scorer["pmf"]["0"] < 0.9 and scorer["params"]["k"] == 30.0
     assert all(0 < r["mean"] < 2 for r in stats["td"])

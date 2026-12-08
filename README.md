@@ -1028,7 +1028,11 @@ rare a thing to rate a man on his own, so it is his carries and targets
 (catches in college, whose box scores carry no targets), half the season's and
 half the recent, times his own scoring rate on each shrunk hard toward the
 league's (`TD_PRIOR`); the pages show it as the chance of at least one, and
-over the same seasons a line that said 35% scored 35% of the time. Walked
+over the same seasons a line that said 35% scored 35% of the time. A passer's
+throws and completions and the two leading runners' carries are lines too,
+rated the same way as their yards and untouched by the team factor for the
+passer (a side behind throws more, not less): the miss is 7 throws, 5
+completions and 4 carries, with 80% inside the band. Walked
 forward over those seasons the NFL passing miss fell from 65 yards to 60 and
 college's from 73 to 66, with 79-82% of yardage lines inside the band. The stat is a
 negative binomial around that mean, with a dispersion per stat (`DISPERSION`,
