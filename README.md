@@ -1040,7 +1040,8 @@ two-point tries, returns and kicking are not in a player's line and are not
 counted. Both run about 7% high on the NFL sample (63 yards given against 59
 gained, 12.3 points against 11.5), as the receiving lines they are built on
 do, though the median sits near the middle (47-48% above it) and the band
-holds 80%. Walked
+holds 80%. College's swing wider and have their own spread (33 and 5
+times the mean against 27 and 3.5), where the NFL's held 75%. Walked
 forward over those seasons the NFL passing miss fell from 65 yards to 60 and
 college's from 73 to 66, with 79-82% of yardage lines inside the band. The stat is a
 negative binomial around that mean, with a dispersion per stat (`DISPERSION`,

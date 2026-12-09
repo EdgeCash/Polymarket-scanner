@@ -192,7 +192,7 @@ VARIANCE_PER_MEAN: dict[str, dict[str, float]] = {
     },
     "cfb": {
         "pass_yards": 35.0, "rush_yards": 37.0, "rec_yards": 29.0,
-        "scrimmage_yards": 27.0, "fantasy_points": 3.5,
+        "scrimmage_yards": 33.0, "fantasy_points": 5.0,
     },
 }  # fmt: skip
 # A projected blowout costs the men who play most some of their minutes: in the
