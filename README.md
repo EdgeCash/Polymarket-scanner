@@ -119,6 +119,7 @@ All settings are environment variables. Defaults are from the build brief.
 | `STAKE_MAX_SHARE` | `0.05` | Largest suggestion as a share of the bankroll |
 | `STAKE_GATE_GAMES` | `50` | Graded projections per sport before the sheet shows stakes |
 | `PLAYERS_ENABLED` | `true` | Player lines for every upcoming game, graded at the final |
+| `PLAYER_SPORTS` | `nfl,nba` | The sports that get player lines; the others' stored lines and unread box scores are removed |
 | `INJURIES_ENABLED` | `true` | Read each game's injury report; move the projection and the lines for the men out |
 | `ROSTERS_ENABLED` | `true` | Read each team's roster (and NFL depth chart) daily for its injured list and starters |
 | `ROSTER_SPORTS` | `nfl,nba,nhl` | Sports whose rosters are read (ESPN carries no report for college) |
@@ -1066,7 +1067,14 @@ the bands mean what they claim, stat by stat. A projected player who did not
 play is counted, not graded. The dispersions were set by hand and then moved
 once on the first three days of grading (7 November 2026, 3,400 lines):
 basketball and hockey counting stats had been too wide and football yards far
-too narrow. The same two numbers say when to move them again. `PLAYERS_ENABLED=false` switches it off. Nothing
+too narrow. The same two numbers say when to move them again. `PLAYERS_ENABLED=false` switches it off. `PLAYER_SPORTS` (the NFL and
+the NBA by default) says which sports get lines at all. The others get none,
+and what an earlier scanner stored for them is deleted in small batches at
+the start of a pass: their lines, and their players' box scores where nothing
+else reads them (college's go; hockey's stay, for the goalie and injury
+models). College was most of the diary, which filled its 500 MB volume on 8
+December 2026 and stopped every write; the pages the delete frees are reused,
+so the file stops growing without being rebuilt. Nothing
 is sent or placed.
 
 The lines are public, like the card: `/props` lists every upcoming game with

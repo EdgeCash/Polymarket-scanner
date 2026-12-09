@@ -858,6 +858,8 @@ def _gamelog_health(status: RuntimeStatus, settings: Settings) -> str:
         text += f", {gl['staked']} stakes open"
     if gl.get("player_lines"):
         text += f", {gl['player_lines']} player lines"
+    if gl.get("players_pruned"):
+        text += f", {gl['players_pruned']} stored player rows removed"
     if gl.get("injured"):
         text += f", {gl['injured']} projections moved for injuries"
     if gl.get("scratches"):
@@ -1341,7 +1343,7 @@ def _injuries_block(sheet: dict, settings: Settings) -> str:
 
 def _players_block(sheet: dict, settings: Settings) -> str:
     """The game's player lines on the sheet: each side's leaders, median and 80% band."""
-    if not settings.PLAYERS_ENABLED or not settings.PROJECTION_ENABLED:
+    if sheet["sport"] not in settings.player_sports or not settings.PROJECTION_ENABLED:
         return ""
     lines = sheet.get("players") or []
     if not lines:

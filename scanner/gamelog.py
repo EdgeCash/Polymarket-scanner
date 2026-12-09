@@ -1616,6 +1616,7 @@ class RefreshSummary:
     staked: int = 0  # stake suggestions open after this pass
     player_lines: int = 0  # player lines written this pass
     player_graded: int = 0  # player lines graded this pass
+    pruned: int = 0  # stored player rows removed for sports that no longer keep them
     days_pending: int = 0  # season days still to read when the budget ran out (by day)
     rosters: int = 0  # team rosters (and depth charts) read this pass
     rosters_pending: int = 0  # teams whose roster is due but waited for the next pass
@@ -1639,6 +1640,16 @@ class GameLog:
         self.diary = diary
         self.feed = feed or ScoreboardFeed()
         self._now = now
+        # Whose players' box scores anything reads: the sports with player lines, with
+        # injury reports (a man's cost is his production) and with a goalie model.
+        from scanner import goalies
+
+        boxes = set(settings.player_sports) | set(goalies.SPORTS)
+        if settings.INJURIES_ENABLED:
+            boxes |= set(settings.roster_sports)
+        self._box_sports = frozenset(boxes)
+        diary.player_box_sports = self._box_sports
+        self._pruned = False  # the other sports' stored players are gone (checked once)
         self.last_card: dict | None = None  # the last daily card this process locked
         # Each upcoming game's absentees' chance of missing it, found while projecting
         # and used for the player lines in the same refresh: {(sport, game_id): {id: chance}}.
@@ -1654,6 +1665,7 @@ class GameLog:
     ) -> RefreshSummary:
         now = now or self._now()
         summary = RefreshSummary(sport=sport)
+        self._prune_players(summary)
         if LOGS[sport].daily:
             return self._refresh_daily(sport, now, budget, summary)
         try:
@@ -2003,8 +2015,36 @@ class GameLog:
         summary.graded = self.diary.grade_projections(sport, now)
         if stakes_on:
             self.diary.grade_stakes(sport, now)
-        if self.settings.PLAYERS_ENABLED:
+        if sport in self.settings.player_sports:
             self._project_players(sport, season, now, summary, player_rows or None)
+
+    def _prune_players(self, summary) -> None:
+        """Remove the stored players of sports that no longer keep them, until none are left.
+
+        First thing in a pass, since it is what makes room when the disk is full. A
+        batch too big for the room left is tried again smaller before the pass gives up.
+        """
+        import sqlite3
+
+        if self._pruned:
+            return
+        batch = 100
+        while True:
+            try:
+                done = self.diary.prune_players(
+                    self.settings.player_sports, self._box_sports, batch=batch
+                )
+            except sqlite3.OperationalError as exc:
+                if batch > 5:
+                    batch //= 4
+                    continue
+                summary.errors.append(f"removing stored players: {exc}")
+                return
+            summary.pruned += done["lines"] + done["boxes"]
+            if summary.pruned:
+                log.info("removed %d lines and %d box-score rows", done["lines"], done["boxes"])
+            self._pruned = not done["more"]
+            return
 
     def _project_players(self, sport, season, now, summary, rows=None) -> None:
         """Write every leader's stat line for each upcoming game, at most once an hour."""

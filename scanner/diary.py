@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import threading
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -503,6 +504,9 @@ class Diary:
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        # The sports whose players' box scores are kept (None: every sport's). Set by
+        # the game log from the settings; a sport outside it stores the game alone.
+        self.player_box_sports: frozenset[str] | None = None
         self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -1009,6 +1013,8 @@ class Diary:
             )
             if not record.players:
                 return  # a record without lines (one read back from here) keeps what is stored
+            if self.player_box_sports is not None and record.sport not in self.player_box_sports:
+                return  # nothing reads this sport's players: the game alone is kept
             self._conn.execute(
                 "DELETE FROM player_games WHERE sport = ? AND game_id = ?",
                 (record.sport, record.game_id),
@@ -1078,6 +1084,47 @@ class Diary:
                 (sport, game_id),
             ).fetchall()
         return [self._player_row(r) for r in rows]
+
+    def prune_players(
+        self,
+        line_sports: Iterable[str],
+        box_sports: Iterable[str],
+        batch: int = 100,
+        max_batches: int = 500,
+    ) -> dict[str, int]:
+        """Delete the player lines and box scores of the sports that no longer keep them.
+
+        Small batches, each its own transaction with the write-ahead log folded back
+        after it, so the delete works on a disk with almost no room and never holds the
+        diary for long. The pages freed are reused by later writes; the file does not
+        shrink. Returns the rows removed and whether more remain for the next call.
+        """
+        out = {"lines": 0, "boxes": 0, "more": 0}
+        jobs = (
+            ("lines", "player_projections", tuple(sorted(set(line_sports)))),
+            ("boxes", "player_games", tuple(sorted(set(box_sports)))),
+        )
+        left = max_batches
+        for key, table, keep in jobs:
+            marks = ",".join("?" for _ in keep)
+            where = f"sport NOT IN ({marks})" if keep else "1"
+            while True:
+                if left <= 0:
+                    out["more"] = 1
+                    return out
+                left -= 1
+                with self._lock:
+                    done = self._conn.execute(
+                        f"DELETE FROM {table} WHERE rowid IN "
+                        f"(SELECT rowid FROM {table} WHERE {where} LIMIT ?)",
+                        (*keep, batch),
+                    ).rowcount
+                    if done and self.path != ":memory:":
+                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                out[key] += done
+                if done < batch:
+                    break
+        return out
 
     def player_game_counts(self) -> dict[str, int]:
         """Stored games with player lines, per sport (the re-read fills older games in)."""

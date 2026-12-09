@@ -594,6 +594,7 @@ class PregameScanner:
             "staked": sum(s.staked for s in summaries),
             "player_lines": sum(s.player_lines for s in summaries),
             "player_graded": sum(s.player_graded for s in summaries),
+            "players_pruned": sum(s.pruned for s in summaries),
             "rosters": sum(s.rosters for s in summaries),
             "rosters_pending": sum(s.rosters_pending for s in summaries),
             "injured": sum(s.injured for s in summaries),

@@ -170,6 +170,11 @@ class Settings(BaseSettings):
     # Player lines: every leader's stat line for every upcoming game, as a whole
     # distribution, recorded and graded at the final. Never sent.
     PLAYERS_ENABLED: bool = True
+    # The sports that get player lines. The others (college and hockey by default) get
+    # none, and what was stored for them is removed: their lines, and their players' box
+    # scores where nothing else reads them (hockey's stay for the goalie and injury
+    # models). College alone was most of the diary's size.
+    PLAYER_SPORTS: str = "nfl,nba"
     # Injuries and rosters: each upcoming game's injury report (read with its summary),
     # and each side's roster and depth chart (read daily) move the projection's margin
     # and drop the men listed out from the player lines. Recorded and graded with and
@@ -260,6 +265,22 @@ class Settings(BaseSettings):
     @property
     def gamelog_sports(self) -> tuple[str, ...]:
         return tuple(n for n in self.GAMELOG_SPORTS.split(",") if n)
+
+    @field_validator("PLAYER_SPORTS")
+    @classmethod
+    def _check_player_sports(cls, value: str) -> str:
+        names = [part.strip().lower() for part in value.split(",") if part.strip()]
+        unknown = [n for n in names if n not in GAMELOG_SPORT_KEYS]
+        if unknown:
+            raise ValueError(f"unknown player sport(s) {unknown}; choose from {GAMELOG_SPORT_KEYS}")
+        return ",".join(names)
+
+    @property
+    def player_sports(self) -> tuple[str, ...]:
+        """The sports whose player lines are written, graded and kept."""
+        if not self.PLAYERS_ENABLED:
+            return ()
+        return tuple(n for n in self.PLAYER_SPORTS.split(",") if n and n in self.gamelog_sports)
 
     @field_validator("ROSTER_SPORTS")
     @classmethod
