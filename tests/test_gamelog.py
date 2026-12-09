@@ -17,6 +17,7 @@ from scanner.gamelog import (
     GameLog,
     GameLogError,
     GameRecord,
+    RefreshSummary,
     TeamRef,
     _first_half_yards,
     _team_ref,
@@ -1626,3 +1627,75 @@ def test_hockey_reads_the_reported_starting_goalie_and_takes_it_over_its_own_gue
         "nhl", NBA_NOW, budget=0
     )
     assert ("starting_goalies",) not in quiet.calls
+
+
+def _stored(diary: Diary, sport: str, fixture: str, game_id: str) -> None:
+    record = parse_game_summary(load_fixture(fixture), sport)
+    diary.store_football_game(replace(record, game_id=game_id), NBA_NOW)
+
+
+def _line(diary: Diary, sport: str, game_id: str, n: int = 40) -> None:
+    rows = [
+        {
+            "player_id": f"p{i}", "stat": "points", "team_id": "1", "team_abbr": "A",
+            "opponent_abbr": "B", "home": True, "name": f"P{i}", "position": None,
+            "kickoff": NBA_NOW, "model": "p2", "mean": 10.0, "sd": 3.0, "median": 10, "p10": 6,
+            "p90": 14, "params": {}, "pmf": {str(x): 0.01 for x in range(100)},
+        }
+        for i in range(n)
+    ]  # fmt: skip
+    diary.replace_player_projections(sport, game_id, rows, NBA_NOW)
+
+
+def test_only_the_chosen_sports_keep_their_players():
+    settings = load_settings(DATABASE_PATH=":memory:")
+    assert settings.player_sports == ("nfl", "nba")
+    assert load_settings(DATABASE_PATH=":memory:", PLAYERS_ENABLED=False).player_sports == ()
+    with pytest.raises(ValueError):
+        load_settings(DATABASE_PATH=":memory:", PLAYER_SPORTS="nba,cricket")
+    diary = Diary(":memory:")
+    # What an older scanner left: every sport's box scores and lines.
+    _stored(diary, "nba", "espn_nba_summary_final.json", "b1")
+    _stored(diary, "nhl", "espn_nhl_summary_final.json", "h1")
+    _stored(diary, "cbb", "espn_nba_summary_final.json", "c1")
+    for sport in ("nba", "nhl", "cbb"):
+        _line(diary, sport, "up")
+    assert set(diary.player_game_counts()) == {"nba", "nhl", "cbb"}
+    log = GameLog(settings, diary, now=lambda: NBA_NOW)
+    summary = RefreshSummary(sport="nba")
+    log._prune_players(summary)
+    # College goes altogether; hockey loses its lines and keeps its box scores, which
+    # the goalie and injury models read; the NBA is untouched.
+    assert set(diary.player_game_counts()) == {"nba", "nhl"}
+    assert diary.player_projections("cbb", "up") == [] == diary.player_projections("nhl", "up")
+    assert len(diary.player_projections("nba", "up")) == 40
+    assert summary.pruned > 80 and not summary.errors and log._pruned
+    again = RefreshSummary(sport="nba")
+    log._prune_players(again)
+    assert again.pruned == 0
+    # From here a college game is stored without its players.
+    _stored(diary, "cbb", "espn_nba_summary_final.json", "c2")
+    assert "c2" in diary.football_game_ids("cbb") and "cbb" not in diary.player_game_counts()
+    assert diary.prune_players(("nba",), ("nba",), batch=7, max_batches=2)["more"] == 1
+
+
+def test_removing_the_stored_players_makes_room_in_a_diary_that_is_full(tmp_path):
+    import sqlite3
+
+    diary = Diary(str(tmp_path / "diary.sqlite"))
+    for i in range(12):
+        _line(diary, "cbb", f"g{i}")
+    _line(diary, "nba", "kept")
+    pages = diary._conn.execute("PRAGMA page_count").fetchone()[0]
+    diary._conn.execute(f"PRAGMA max_page_count = {pages}")  # not a page more: the disk is full
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        for i in range(12):
+            _line(diary, "nba", f"new{i}")
+    log = GameLog(load_settings(DATABASE_PATH=":memory:"), diary, now=lambda: NBA_NOW)
+    summary = RefreshSummary(sport="nba")
+    log._prune_players(summary)
+    assert summary.pruned == 12 * 40 and not summary.errors
+    for i in range(6):
+        _line(diary, "nba", f"new{i}")  # the freed pages take the new lines
+    assert len(diary.player_projections("nba", "new5")) == 40
+    assert diary._conn.execute("PRAGMA page_count").fetchone()[0] <= pages
